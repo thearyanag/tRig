@@ -1,5 +1,6 @@
 pub mod flash;
 pub mod relay;
+pub mod upstream;
 
 use curve25519_dalek::edwards::CompressedEdwardsY;
 use serde::{Deserialize, Serialize};

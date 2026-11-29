@@ -1,15 +1,21 @@
 import SwiftUI
 
-struct RelayExecutionButton: View {
+struct MarketTradeButton: View {
   let request: ExecutionQuoteRequest
   let wallet: TradingWallet
   let account: WalletAccount
   let quote: ExecutionQuote
 
   @Environment(WalletStore.self) private var store
-  @State private var plan: RelayTradePlan?
+  @State private var plan: MarketTradePlan?
   @State private var preparing = false
   @State private var error: String?
+
+  private var matchesFundingWallet: Bool {
+    guard let sender = request.context.sender else { return false }
+    return account.family == .evm ? sender.caseInsensitiveCompare(account.address) == .orderedSame
+      : sender == account.address
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 7) {
@@ -18,31 +24,30 @@ struct RelayExecutionButton: View {
         error = nil
         Task {
           defer { preparing = false }
-          do { plan = try await RelayTradeClient().prepare(request, quote: quote) }
+          do { plan = try await MarketTradeClient().prepare(request, quote: quote) }
           catch { self.error = error.localizedDescription }
         }
       } label: {
-        Text(preparing ? "Preparing…" : "Review Relay trade")
+        Text(preparing ? "Preparing…" : "Review trade")
           .font(AppTypography.bodySemibold)
           .frame(maxWidth: .infinity, minHeight: 36)
       }
       .buttonStyle(TerminalControlStyle.primary)
-      .disabled(preparing || !quote.isFresh(at: .now) || !quote.matches(request)
-        || request.context.sender?.lowercased() != account.address.lowercased())
+      .disabled(preparing || !quote.isFresh(at: .now) || !quote.matches(request) || !matchesFundingWallet)
       if let error {
         Text(error).font(AppTypography.caption).foregroundStyle(.orange)
           .fixedSize(horizontal: false, vertical: true)
       }
     }
     .sheet(item: $plan) { plan in
-      RelayTradeReview(plan: plan, wallet: wallet, account: account, quote: quote)
+      MarketTradeReview(plan: plan, wallet: wallet, account: account, quote: quote)
         .environment(store)
     }
   }
 }
 
-private struct RelayTradeReview: View {
-  let plan: RelayTradePlan
+private struct MarketTradeReview: View {
+  let plan: MarketTradePlan
   let wallet: TradingWallet
   let account: WalletAccount
   let quote: ExecutionQuote
@@ -53,8 +58,9 @@ private struct RelayTradeReview: View {
   @State private var error: String?
   @State private var activity: WalletTradeActivity?
 
-  private var isApproval: Bool { plan.action == .approve }
-  private var isCrossChain: Bool { plan.request.input.chain != plan.request.output.chain }
+  private var review: MarketTradePlan.Review { plan.review }
+  private var isApproval: Bool { review.approve }
+  private var isCrossChain: Bool { quote.input.chain != quote.output.chain }
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { clock in
@@ -73,33 +79,39 @@ private struct RelayTradeReview: View {
             .font(AppTypography.caption).monospaced().textSelection(.enabled)
         } else {
           LabeledContent("Funding wallet", value: "\(wallet.label) · \(account.shortAddress)")
+          LabeledContent("Route", value: quote.providerName)
           if isCrossChain && !isApproval {
-            LabeledContent("Networks", value: "\(plan.inputNetwork) → \(plan.outputNetwork)")
+            LabeledContent("Networks", value:
+              "\(PortfolioFormat.chainName(quote.input.chain)) → \(PortfolioFormat.chainName(quote.output.chain))")
           } else {
-            LabeledContent("Network", value: plan.inputNetwork)
+            LabeledContent("Network", value: PortfolioFormat.chainName(quote.input.chain))
           }
-          LabeledContent("Available", value: "\(plan.payBalance) \(quote.input.symbol)")
-          LabeledContent(isApproval ? "Approval amount" : "You pay",
-            value: "\(plan.request.amount) \(quote.input.symbol)")
+          if let balance = review.balance {
+            LabeledContent("Available", value: "\(balance) \(quote.input.symbol)")
+          }
+          LabeledContent(isApproval ? "Trade amount" : "You pay",
+            value: "\(review.amount) \(quote.input.symbol)")
           if isApproval {
-            Text("Spender").foregroundStyle(.secondary)
-            Text(verbatim: plan.depository).font(AppTypography.caption).monospaced()
-              .textSelection(.enabled)
-            Text("This gives Relay permission to spend the quoted amount. Review the trade separately after confirmation.")
+            if let spender = review.approvalSpender {
+              Text("Spender").foregroundStyle(.secondary)
+              Text(verbatim: spender).font(AppTypography.caption).monospaced()
+                .textSelection(.enabled)
+            }
+            Text("The provider supplied this approval. Review the trade after it confirms.")
               .font(AppTypography.caption).foregroundStyle(.secondary)
           } else {
-            LabeledContent("Estimated receive", value: "\(plan.receiveAmount) \(quote.output.symbol)")
-            LabeledContent("Minimum receive", value: "\(plan.minimumReceive) \(quote.output.symbol)")
-            if quote.minimumReceive != plan.minimumReceive {
+            LabeledContent("Estimated receive", value: "\(review.receive) \(quote.output.symbol)")
+            LabeledContent("Quoted minimum receive", value: "\(review.minimumReceive) \(quote.output.symbol)")
+            if quote.minimumReceive != review.minimumReceive {
               Text("The executable quote updated since the preview.")
                 .font(AppTypography.caption).foregroundStyle(.secondary)
             }
             Text("Destination address").foregroundStyle(.secondary)
-            Text(verbatim: plan.request.context.recipient ?? account.address)
+            Text(verbatim: review.recipient)
               .font(AppTypography.caption).monospaced().textSelection(.enabled)
           }
-          LabeledContent("Estimated origin gas", value: "\(plan.fee) \(plan.feeSymbol)")
-          if clock.date >= plan.expiry {
+          LabeledContent("Estimated origin gas", value: "\(review.fee) \(review.feeSymbol)")
+          if clock.date >= review.expiry {
             Text("This review expired. Get a fresh quote.").foregroundStyle(.orange)
           }
         }
@@ -117,7 +129,7 @@ private struct RelayTradeReview: View {
                 .settingsActionLabel()
             }
             .buttonStyle(TerminalControlStyle.primary)
-            .disabled(busy || clock.date >= plan.expiry)
+            .disabled(busy || store.submitting || clock.date >= review.expiry)
           }
         }
       }
@@ -137,24 +149,23 @@ private struct RelayTradeReview: View {
           try await store.unlock()
           return
         }
-        let title = isApproval ? "Approve \(plan.request.amount) \(quote.input.symbol)" :
+        let title = isApproval ? "Approve \(review.amount) \(quote.input.symbol)" :
           "\(isCrossChain ? "Bridge" : "Swap") \(quote.input.symbol) to \(quote.output.symbol)"
-        let approvalPrefix = "\(account.identityAddress):\(plan.token.lowercased()):"
+        let approvalPrefix = "\(account.identityAddress):\(quote.input.address.lowercased()):"
         if isApproval, store.trades.entries.contains(where: {
-          $0.details.provider == .relayApproval && $0.details.chain == plan.request.input.chain
+          [.relayApproval, .lifiApproval].contains($0.details.provider) && $0.details.chain == quote.input.chain
             && $0.details.requestID.hasPrefix(approvalPrefix) && $0.status == .pending
         }) {
-          throw WalletFailure("A Relay approval for this token is pending. Check Activity before trying again.")
+          throw WalletFailure("An approval for this token is pending. Check Activity before trying again.")
         }
         activity = try await store.performTradeStep(
-          operation: .relayEVM, plan: plan, wallet: wallet, account: account,
+          operation: review.operation, plan: plan.signing, wallet: wallet, account: account,
           activity: WalletTradeDetails(
-            provider: isApproval ? .relayApproval : .relay,
-            title: title, chain: plan.request.input.chain,
-            requestID: isApproval ? approvalPrefix + plan.nonce : plan.requestId,
-            expiresAt: plan.expiry)
+            provider: review.activityProvider, title: title, chain: quote.input.chain,
+            requestID: review.requestId, expiresAt: review.expiry,
+            lastValidBlockHeight: review.lastValidBlockHeight, destinationChain: quote.output.chain)
         ) { signed in
-          try await RelayTradeClient().submit(signed, chain: plan.request.input.chain)
+          try await MarketTradeClient().submit(signed, plan: plan)
         }
       } catch { self.error = error.localizedDescription }
     }

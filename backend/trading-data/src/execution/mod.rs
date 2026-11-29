@@ -1,5 +1,6 @@
 pub mod amounts;
 pub mod config;
+pub mod lifi;
 pub mod providers;
 pub mod service;
 #[cfg(test)]
@@ -35,25 +36,30 @@ pub async fn catalog(State(state): State<AppState>) -> Json<Vec<ProviderInfo>> {
             metadata_source: source,
             warning,
             metadata_as_of: at,
-            sender_required: p == Provider::Relay,
+            sender_required: matches!(p, Provider::Relay | Provider::Lifi),
             sender_required_cross_chain: p != Provider::Jupiter,
             recipient_required_cross_chain: p != Provider::Jupiter,
         }
     }
-    let (j, r, f) = tokio::join!(
+    let (j, r, f, l) = tokio::join!(
         info(&state, Provider::Jupiter),
         info(&state, Provider::Relay),
-        info(&state, Provider::Flash)
+        info(&state, Provider::Flash),
+        info(&state, Provider::Lifi)
     );
-    Json(vec![j, r, f])
+    Json(vec![j, r, f, l])
 }
-pub fn choose(r: &QuoteRequest) -> Provider {
+pub fn market_provider(relay_ready: bool) -> Provider {
+    if relay_ready { Provider::Relay } else { Provider::Lifi }
+}
+
+pub fn choose(r: &QuoteRequest, relay_ready: bool) -> Provider {
     r.provider.unwrap_or(if r.order_type != OrderType::Market {
         Provider::Flash
     } else if r.input.chain == "solana" && r.output.chain == "solana" {
         Provider::Jupiter
     } else {
-        Provider::Relay
+        market_provider(relay_ready)
     })
 }
 pub fn validate_route(r: &QuoteRequest, p: Provider, from: &Chain, to: &Chain) -> Result<()> {
@@ -103,38 +109,7 @@ pub async fn fetch(state: &AppState, mut r: QuoteRequest) -> Result<Quote> {
             "Choose a supported tRig network.",
         ));
     }
-    let preferred = choose(&r);
-    let candidates = if r.provider.is_some() {
-        vec![preferred]
-    } else if r.order_type != OrderType::Market {
-        vec![Provider::Flash]
-    } else if preferred == Provider::Jupiter {
-        vec![Provider::Jupiter, Provider::Relay, Provider::Flash]
-    } else {
-        vec![Provider::Relay, Provider::Flash]
-    };
-    let mut selected = None;
-    for candidate in candidates {
-        if !state.execution.config.ready(candidate) {
-            continue;
-        }
-        let Ok(set) = state.execution.chain_set(candidate).await else {
-            continue;
-        };
-        if set
-            .chains
-            .iter()
-            .any(|c| c.id == r.input.chain && c.enabled && c.deposit_enabled)
-            && set
-                .chains
-                .iter()
-                .any(|c| c.id == r.output.chain && c.enabled)
-        {
-            selected = Some(candidate);
-            break;
-        }
-    }
-    let p = selected.unwrap_or(preferred);
+    let p = choose(&r, state.execution.config.ready(Provider::Relay));
     if !state.execution.config.ready(p) {
         return Err(Error::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -152,7 +127,9 @@ pub async fn fetch(state: &AppState, mut r: QuoteRequest) -> Result<Quote> {
         .lock()
         .await
         .get(&r)
-        .filter(|q| crate::now().saturating_sub(q.fetched_at) < 3 && q.expires_at > crate::now())
+        .map(|q| &q.quote)
+        .filter(|q| q.provider == p
+            && crate::now().saturating_sub(q.fetched_at) < 3 && q.expires_at > crate::now())
         .cloned()
     {
         return Ok(q);
@@ -178,7 +155,7 @@ pub async fn fetch(state: &AppState, mut r: QuoteRequest) -> Result<Quote> {
     // Validate context before token lookups so a missing address never consumes multiple calls.
     let body = match p {
         Provider::Flash => Some(providers::flash_body(&r, &from, &to)?),
-        Provider::Relay => {
+        Provider::Relay | Provider::Lifi => {
             if r.context.sender.is_none()
                 || r.input.chain != r.output.chain && r.context.recipient.is_none()
             {
@@ -245,6 +222,7 @@ pub async fn fetch(state: &AppState, mut r: QuoteRequest) -> Result<Quote> {
                 )
                 .await?
         }
+        Provider::Lifi => lifi::fetch(&state.execution, &r, &from, &to, &input).await?,
     };
     let mut result = match p {
         Provider::Jupiter => providers::normalize_jupiter(&value, &r, input, output, crate::now())?,
@@ -252,17 +230,21 @@ pub async fn fetch(state: &AppState, mut r: QuoteRequest) -> Result<Quote> {
             providers::normalize_relay(&value, &r, &from, &to, input, output, crate::now())?
         }
         Provider::Flash => providers::normalize_flash(&value, &r, input, output, crate::now())?,
+        Provider::Lifi => lifi::normalize(&value, &r, &from, &to, input, output, crate::now())?,
     };
     if let Some(warning) = chains.warning {
         result.warnings.push(warning)
     }
     let mut cache = state.execution.quotes.lock().await;
     if cache.len() >= 64 {
-        cache.retain(|_, q| crate::now().saturating_sub(q.fetched_at) < 3)
+        cache.retain(|_, q| q.quote.expires_at > crate::now())
     }
     if cache.len() >= 64 {
         cache.clear()
     }
-    cache.insert(r, result.clone());
+    cache.insert(r, service::CachedQuote {
+        quote: result.clone(),
+        lifi_response: (p == Provider::Lifi).then_some(value),
+    });
     Ok(result)
 }

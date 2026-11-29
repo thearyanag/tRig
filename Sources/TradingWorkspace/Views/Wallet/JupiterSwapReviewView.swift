@@ -22,14 +22,10 @@ struct JupiterSwapReviewView: View {
           receiptDetails(store.trades.entries.first { $0.id == receipt.id } ?? receipt)
         } else if let plan {
           row("You pay", "\(quote.payAmount) \(quote.paySymbol)")
-          row("Available", "\(units(plan.inputBalance, quote.inputDecimals)) \(quote.paySymbol)")
           row("Estimated receive", "\(units(plan.outAmount, quote.outputDecimals)) \(quote.receiveSymbol)")
-          row("Minimum receive", "\(units(plan.terms.minimumOut, quote.outputDecimals)) \(quote.receiveSymbol)")
+          row("Quoted minimum receive", "\(units(plan.terms.minimumOut, quote.outputDecimals)) \(quote.receiveSymbol)")
           row("Jupiter fee", "\(DisplayFormat.number(Decimal(plan.feeBps) / 100, decimals: 2))%")
-          row("Maximum network cost", "\(units(plan.terms.maxNetworkCost, 9)) SOL")
-          if plan.wrappedSolReturned != "0" {
-            row("Existing WSOL and rent returned", "\(units(plan.wrappedSolReturned, 9)) SOL")
-          }
+          row("Quoted network cost", "\(units(plan.terms.maxNetworkCost, 9)) SOL")
           if plan.expiry <= context.date {
             Text("Swap review expired. Refresh for current terms.")
               .font(AppTypography.callout).foregroundStyle(.orange)
@@ -37,7 +33,7 @@ struct JupiterSwapReviewView: View {
         } else if busy {
           HStack(spacing: 8) {
             ProgressView().controlSize(.small)
-            Text("Checking balances and simulating the swap…").foregroundStyle(.secondary)
+            Text("Preparing Jupiter’s transaction…").foregroundStyle(.secondary)
           }
         }
         if let error {
@@ -118,9 +114,6 @@ struct JupiterSwapReviewView: View {
     Task {
       defer { busy = false }
       do {
-        guard plan.matches(quote: quote, account: account) else {
-          throw WalletFailure("Refresh this review before trading.")
-        }
         receipt = try await store.performTradeStep(
           operation: .jupiterSwap, plan: plan.signingPayload, wallet: wallet, account: account,
           activity: WalletTradeDetails(

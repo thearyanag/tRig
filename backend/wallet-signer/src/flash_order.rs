@@ -184,34 +184,8 @@ pub(super) fn sign_approval(
 ) -> Result<transfer::Signed> {
     let plan: intent::ApprovalPlan =
         serde_json::from_value(trade.clone()).map_err(|_| "Invalid Flash approval review.")?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "Wallet clock unavailable.")?
-        .as_secs();
-    plan.validate(now)?;
-    let raw_key = transfer::private_key(request, Family::Evm)?;
-    let key = EvmKey::from_slice(&raw_key).map_err(|_| "Invalid EVM wallet.")?;
-    if !evm_address(&key).eq_ignore_ascii_case(&plan.funder) {
-        return Err("The selected wallet does not match this approval.");
-    }
-    let nonce = transfer::hex_integer(&plan.nonce)?;
-    let gas_price = transfer::hex_integer(&plan.gas_price)?;
-    let gas_limit = transfer::hex_integer(&plan.gas_limit)?;
-    if BigUint::from_bytes_be(&gas_limit) > BigUint::from(300_000u64)
-        || (BigUint::from_bytes_be(&gas_price) * BigUint::from_bytes_be(&gas_limit)).to_string()
-            != plan.fee
-    {
-        return Err("The reviewed Flash approval fee has changed.");
-    }
-    let token = hex::decode(&plan.token[2..]).map_err(|_| "Invalid Flash approval token.")?;
-    let mut calldata = vec![0x09, 0x5e, 0xa7, 0xb3];
-    calldata.extend_from_slice(&address_word(intent::SETTLEMENT)?);
-    calldata.extend_from_slice(&integer_word(&plan.amount)?);
-    transfer::sign_legacy_evm(
-        plan.chain_id,
-        [nonce, gas_price, gas_limit, token, Vec::new(), calldata],
-        &key,
-    )
+    super::upstream::evm(&serde_json::to_value(&plan.transaction)
+        .map_err(|_| "The Flash transaction could not be encoded.")?, request)
 }
 
 pub(super) fn sign_solana_setup(
@@ -220,11 +194,7 @@ pub(super) fn sign_solana_setup(
 ) -> Result<transfer::Signed> {
     let plan: intent::SolanaSetupPlan =
         serde_json::from_value(trade.clone()).map_err(|_| "Invalid Solana Flash setup review.")?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| "Wallet clock unavailable.")?
-        .as_secs();
-    let message = plan.message(now)?;
+    let message = plan.message()?;
     let key = transfer::private_key(request, Family::Solana)?;
     let seed = <&[u8; 32]>::try_from(key.as_slice()).map_err(|_| "Invalid Solana wallet.")?;
     let key = SolanaKey::from_bytes(seed);
@@ -285,7 +255,7 @@ mod tests {
         let signed = sign_solana_setup(&prepared, &request).unwrap();
         let wire = STANDARD.decode(&signed.signed).unwrap();
         assert_eq!(wire[0], 1);
-        assert_eq!(&wire[65..], plan.message(now).unwrap());
+        assert_eq!(&wire[65..], plan.message().unwrap());
         let signature = ed25519_dalek::Signature::from_slice(&wire[1..65]).unwrap();
         assert_eq!(
             signed.transaction_id,

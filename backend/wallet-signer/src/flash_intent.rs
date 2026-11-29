@@ -135,10 +135,7 @@ pub struct ApprovalPlan {
     pub funder: String,
     pub token: String,
     pub amount: String,
-    pub nonce: String,
-    pub gas_price: String,
-    pub gas_limit: String,
-    pub fee: String,
+    pub transaction: trig_wallet_transfers::upstream::EvmTransaction,
     pub expires_at: u64,
 }
 
@@ -154,34 +151,8 @@ pub struct SolanaSetupPlan {
 }
 
 impl SolanaSetupPlan {
-    pub fn message(&self, now: u64) -> Result<Vec<u8>, &'static str> {
-        if self.plan_id.len() != 36
-            || self.expires_at <= now
-            || self.expires_at > now.saturating_add(60)
-            || self.last_valid_block_height == 0
-            || self.fee_lamports == 0
-            || (self.setup.create_input || self.setup.create_output) != (self.rent_lamports > 0)
-        {
-            return Err("Review a fresh Flash setup transaction.");
-        }
+    pub fn message(&self) -> Result<Vec<u8>, &'static str> {
         self.setup.message()
-    }
-}
-
-impl ApprovalPlan {
-    pub fn validate(&self, now: u64) -> Result<(), &'static str> {
-        if self.plan_id.len() != 36
-            || self.chain_id == 0
-            || !address(&self.funder)
-            || !address(&self.token)
-            || !uint(&self.amount)
-            || !uint(&self.fee)
-            || self.expires_at <= now
-            || self.expires_at > now.saturating_add(120)
-        {
-            return Err("Invalid or expired Flash approval review.");
-        }
-        Ok(())
     }
 }
 

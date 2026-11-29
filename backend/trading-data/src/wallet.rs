@@ -714,9 +714,9 @@ pub async fn prepare(Json(intent): Json<Intent>) -> Result<Json<TransferPlan>> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Submission {
-    chain: String,
-    signed: String,
-    transaction_id: String,
+    pub(crate) chain: String,
+    pub(crate) signed: String,
+    pub(crate) transaction_id: String,
 }
 
 #[derive(Serialize)]
@@ -769,18 +769,8 @@ pub async fn submit(Json(input): Json<Submission>) -> Result<Json<SubmissionRece
             "The signed transaction does not match its transaction ID.",
         ));
     }
-    let rpc = Rpc::for_chain(&chain).await?;
-    let response = if chain.vm == "evm" {
-        rpc.verify_evm(&chain).await?;
-        rpc.call("eth_sendRawTransaction", json!([input.signed]))
-            .await?
-    } else {
-        rpc.call("sendTransaction", json!([input.signed, {"encoding":"base64","preflightCommitment":"confirmed","maxRetries":2}])).await?
-    };
-    let returned = response
-        .as_str()
-        .ok_or_else(|| unavailable("The network returned an invalid receipt."))?;
-    if !amounts::same_address(&chain.vm, returned, &input.transaction_id) {
+    let returned = broadcast(&chain, &input.signed).await?;
+    if !amounts::same_address(&chain.vm, &returned, &input.transaction_id) {
         return Err(unavailable(
             "The network returned a different transaction ID. Check Activity before retrying.",
         ));
@@ -788,6 +778,25 @@ pub async fn submit(Json(input): Json<Submission>) -> Result<Json<SubmissionRece
     Ok(Json(SubmissionReceipt {
         transaction_id: input.transaction_id,
     }))
+}
+
+pub(crate) async fn broadcast_provider(chain: &str, signed: &str) -> Result<String> {
+    broadcast(&chain_for(chain)?, signed).await
+}
+
+async fn broadcast(chain: &Chain, signed: &str) -> Result<String> {
+    let rpc = Rpc::for_chain(chain).await?;
+    let response = if chain.vm == "evm" {
+        rpc.verify_evm(chain).await?;
+        rpc.call("eth_sendRawTransaction", json!([signed]))
+            .await?
+    } else {
+        rpc.call("sendTransaction", json!([signed, {"encoding":"base64","preflightCommitment":"confirmed","maxRetries":2}])).await?
+    };
+    let returned = response
+        .as_str()
+        .ok_or_else(|| unavailable("The network returned an invalid receipt."))?;
+    Ok(returned.to_owned())
 }
 
 #[derive(Deserialize)]

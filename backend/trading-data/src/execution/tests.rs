@@ -70,11 +70,12 @@ fn unknown_signing_fields_are_rejected() {
 #[test]
 fn routing_uses_provider_capabilities_within_the_product_registry() {
     let mut r = request();
-    assert_eq!(choose(&r), Provider::Jupiter);
+    assert_eq!(choose(&r, false), Provider::Jupiter);
     r.output.chain = "eip155:8453".into();
-    assert_eq!(choose(&r), Provider::Relay);
+    assert_eq!(choose(&r, true), Provider::Relay);
+    assert_eq!(choose(&r, false), Provider::Lifi);
     r.order_type = OrderType::Limit;
-    assert_eq!(choose(&r), Provider::Flash);
+    assert_eq!(choose(&r, false), Provider::Flash);
 }
 #[test]
 fn discovered_disabled_chains_and_cross_chain_conditions_are_rejected() {

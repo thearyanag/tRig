@@ -64,7 +64,7 @@ final class WalletTradeJournal {
       guard let status = try? await checkStatus(entry), status != .pending else { continue }
       do {
         try update(entry.id, to: status)
-        confirmed = confirmed || status == .confirmed
+        confirmed = confirmed || status.balanceChanged
       } catch { break }
     }
     return confirmed
@@ -74,15 +74,21 @@ final class WalletTradeJournal {
     let path: String
     switch entry.details.provider {
     case .jupiter: path = "api/swap/jupiter/status"
-    case .relay: path = "api/wallet/trade/relay/status"
-    case .jupiterTrigger, .relayApproval, .flashApproval: path = "api/wallet/transfer/status"
+    case .relay, .lifi: path = "api/wallet/trade/market/status"
+    case .jupiterTrigger, .relayApproval, .lifiApproval, .flashApproval: path = "api/wallet/transfer/status"
     }
     var query = [
       URLQueryItem(name: "chain", value: entry.details.chain),
       URLQueryItem(name: "transactionId", value: entry.transactionID),
     ]
-    if entry.details.provider == .jupiter || entry.details.provider == .relay {
+    if [.jupiter, .relay, .lifi].contains(entry.details.provider) {
       query.append(URLQueryItem(name: "requestId", value: entry.details.requestID))
+    }
+    if entry.details.provider == .relay || entry.details.provider == .lifi {
+      query.append(URLQueryItem(name: "provider", value: entry.details.provider.rawValue))
+      if let destination = entry.details.destinationChain {
+        query.append(URLQueryItem(name: "destinationChain", value: destination))
+      }
     }
     if let height = entry.details.lastValidBlockHeight {
       query.append(URLQueryItem(name: "lastValidBlockHeight", value: String(height)))

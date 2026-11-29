@@ -180,7 +180,7 @@ and 24h/7d/All history.
   guarantee from Jupiter. Refresh stale quotes. Any amount, side, slippage or
   asset change clears the previous quote, and late replies are discarded.
 - The ticket shows the funding wallet’s available balance when loaded. The swap
-  review validates the wallet, exact input, minimum output, and network costs.
+  review shows the provider’s quoted amounts and network costs.
 - Local endpoint: `GET /api/swap/quote?assetMint=...&side=buy&amount=100&slippageBps=50`.
   Wallet-bound review and submission use separate Jupiter swap endpoints.
 
@@ -230,9 +230,9 @@ node --test research-host/*.test.mjs
 Rust checks cover interval mapping, ranges, candle validation, portfolio accounting,
 source isolation, exact quantities, shared-wallet deduplication and history bounds.
 Chart-host checks cover ordered refreshes, exclusive boundaries, errors and
-background/unsubscribe behaviour. The local signer checks wallet operations
-against the reviewed transactions. Provider API keys are read by the local
-Rust service from private configuration.
+background/unsubscribe behaviour. The local signer signs provider-built trades
+after wallet confirmation. Provider API keys are read by the local Rust service
+from private configuration.
 
 ## Multichain market terminal
 

@@ -112,7 +112,6 @@ pub async fn list(state: &AppState) -> Result<Vec<Network>, ApiError> {
     } else {
         None
     };
-    let relay_ready = state.execution.config.ready(Provider::Relay);
     let mut rows: Vec<_> = chain_registry::catalog()
         .chains
         .iter()
@@ -131,7 +130,7 @@ pub async fn list(state: &AppState) -> Result<Vec<Network>, ApiError> {
             let market_quotes = if id == "solana" {
                 state.execution.config.ready(Provider::Jupiter)
             } else {
-                (!entry.disabled && entry.deposit_enabled && relay_ready) || conditional
+                !entry.disabled && entry.deposit_enabled
             };
             from_registry(entry, gecko, market_quotes, conditional)
         })

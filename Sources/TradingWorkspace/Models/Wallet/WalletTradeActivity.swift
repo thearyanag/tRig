@@ -1,12 +1,12 @@
 import Foundation
 
-enum WalletTradeOperation: String, Encodable, Sendable {
+enum WalletTradeOperation: String, Codable, Sendable {
   case jupiterSwap = "signJupiterSwap"
   case jupiterTriggerAuth = "signJupiterTriggerAuth"
   case jupiterTriggerCancel = "signJupiterTriggerCancel"
   case jupiterTriggerTransfer = "signJupiterTriggerTransfer"
-  case relayEVM = "signRelayEVM"
-  case relaySolana = "signRelaySolana"
+  case upstreamEVM = "signUpstreamEVM"
+  case upstreamSolana = "signUpstreamSolana"
   case flashOrder = "signFlashOrder"
   case flashCancel = "signFlashCancel"
   case flashApproval = "signFlashApproval"
@@ -15,30 +15,32 @@ enum WalletTradeOperation: String, Encodable, Sendable {
   var fundingFamily: WalletFamily? {
     switch self {
     case .jupiterSwap, .jupiterTriggerAuth, .jupiterTriggerCancel, .jupiterTriggerTransfer,
-      .relaySolana, .flashSolanaSetup: .solana
-    case .relayEVM, .flashApproval: .evm
+      .upstreamSolana, .flashSolanaSetup: .solana
+    case .upstreamEVM, .flashApproval: .evm
     case .flashOrder, .flashCancel: nil
     }
   }
 }
 
 enum WalletTradeProvider: String, Codable, Sendable {
-  case jupiter, jupiterTrigger, relay, relayApproval, flashApproval
+  case jupiter, jupiterTrigger, relay, relayApproval, lifi, lifiApproval, flashApproval
 
   var displayName: String {
     switch self {
     case .jupiter: "Jupiter"
     case .jupiterTrigger: "Jupiter Trigger"
     case .relay, .relayApproval: "Relay"
+    case .lifi, .lifiApproval: "LI.FI"
     case .flashApproval: "Definitive Flash"
     }
   }
 }
 
 enum WalletTradeStatus: String, Codable, Sendable {
-  case pending, confirmed, failed, expired
+  case pending, confirmed, failed, expired, refunded, partial
 
   var label: String { rawValue.capitalized }
+  var balanceChanged: Bool { self == .confirmed || self == .partial || self == .refunded }
 }
 
 struct WalletTradeDetails: Codable, Sendable {
@@ -48,6 +50,7 @@ struct WalletTradeDetails: Codable, Sendable {
   let requestID: String
   var expiresAt: Date? = nil
   var lastValidBlockHeight: UInt64? = nil
+  var destinationChain: String? = nil
 }
 
 struct WalletTradeActivity: Codable, Identifiable, Sendable {

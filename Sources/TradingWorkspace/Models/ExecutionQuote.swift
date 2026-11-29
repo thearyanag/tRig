@@ -1,15 +1,17 @@
 import Foundation
 
 enum ExecutionProvider: String, Codable, CaseIterable, Identifiable, Sendable {
-  case jupiter, relay, flash
+  case jupiter, relay, lifi, flash
   var id: Self { self }
   var name: String {
     switch self {
     case .jupiter: "Jupiter"
     case .relay: "Relay"
+    case .lifi: "LI.FI"
     case .flash: "Definitive Flash"
     }
   }
+  var usesMarketTrade: Bool { self == .relay || self == .lifi }
 }
 enum ExecutionOrderType: String, Codable, CaseIterable, Identifiable, Sendable {
   case market, limit

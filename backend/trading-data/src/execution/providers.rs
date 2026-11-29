@@ -68,7 +68,7 @@ pub fn flash_body(r: &QuoteRequest, from: &Chain, to: &Chain) -> Result<Value> {
     }
     Ok(body)
 }
-fn base(r: &QuoteRequest, p: Provider, input: Token, output: Token, at: u64) -> Quote {
+pub(super) fn base(r: &QuoteRequest, p: Provider, input: Token, output: Token, at: u64) -> Quote {
     Quote{provider:p,provider_name:p.name(),provider_quote_id:None,input,output,order_type:r.order_type,requested_amount:r.amount.clone(),pay_amount:r.amount.clone(),receive_amount:String::new(),minimum_receive:None,slippage_bps:r.slippage_bps,price_impact_percent:None,fees:vec![],routes:vec![],fetched_at:at,expires_at:at+20,expiry_kind:"app-freshness",indicative:true,warnings:vec!["Read-only estimate. Refresh before making a trading decision; no order has been created.".into()],request:r.clone()}
 }
 pub fn normalize_jupiter(

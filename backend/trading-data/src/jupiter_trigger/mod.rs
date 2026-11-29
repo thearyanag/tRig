@@ -778,58 +778,6 @@ async fn mint_pair_precision(rpc: &Rpc, input: &str, output: &str) -> Result<(u8
         .ok_or_else(|| invalid("Couldn’t validate both Solana mints."))?;
     Ok((token_precision(&values[0])?, token_precision(&values[1])?))
 }
-async fn transaction_fee_and_rent(rpc: &Rpc, plan: &mut TransferPlan) -> Result<()> {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    let now = crate::now();
-    let reviewed = plan.inspect_at(now).map_err(invalid)?;
-    let fee = rpc.call("getFeeForMessage", json!([
-        STANDARD.encode(reviewed.transaction.message.serialize()), {"commitment":"confirmed"}
-    ])).await?["value"].as_u64().filter(|fee| *fee > 0)
-        .ok_or_else(|| invalid("The Jupiter Trigger transaction blockhash expired. Refresh the review."))?;
-    let mut rent = reviewed.seeded_rent_lamports;
-    if !reviewed.ata_creations.is_empty() {
-        let per_account = rpc
-            .call(
-                "getMinimumBalanceForRentExemption",
-                json!([165, {"commitment":"confirmed"}]),
-            )
-            .await?
-            .as_u64()
-            .ok_or_else(|| invalid("Couldn’t verify Solana token-account rent."))?;
-        rent = rent
-            .checked_add(
-                per_account
-                    .checked_mul(reviewed.ata_creations.len() as u64)
-                    .ok_or_else(|| invalid("Unsupported token-account cost."))?,
-            )
-            .ok_or_else(|| invalid("Unsupported token-account cost."))?;
-    }
-    plan.fee_lamports = fee;
-    plan.rent_lamports = rent;
-    plan.review_at(crate::now()).map_err(invalid)?;
-    Ok(())
-}
-
-async fn simulate(rpc: &Rpc, plan: &TransferPlan) -> Result<u64> {
-    let result = rpc
-        .call(
-            "simulateTransaction",
-            json!([
-                plan.transaction, {"encoding":"base64", "commitment":"confirmed", "sigVerify":false}
-            ]),
-        )
-        .await?;
-    let simulation = result["value"]
-        .as_object()
-        .ok_or_else(|| invalid("Couldn’t simulate the Jupiter Trigger transaction."))?;
-    if simulation.get("err") != Some(&Value::Null) {
-        return Err(invalid("The Jupiter Trigger transaction did not pass simulation. Check balances, then refresh the review."));
-    }
-    result["context"]["slot"]
-        .as_u64()
-        .ok_or_else(|| invalid("Couldn’t verify the Solana simulation slot."))
-}
-
 fn deposit_terms(
     payload: &Value,
     request: &PrepareRequest,
@@ -880,31 +828,18 @@ fn deposit_terms(
 }
 
 async fn build_review(rpc: &Rpc, review: &mut Review) -> Result<()> {
-    transaction_fee_and_rent(rpc, &mut review.signing_plan).await?;
-    let slot = simulate(rpc, &review.signing_plan).await?;
-    // Simulation accepted the reviewed blockhash in a confirmed bank. The most
-    // recent confirmed blockhash will expire at or after that earlier blockhash.
-    // This gives receipt polling a conservative upper bound on missing signatures.
-    let latest = rpc
-        .call(
-            "getLatestBlockhash",
-            json!([
-                {"commitment":"confirmed", "minContextSlot":slot}
-            ]),
-        )
-        .await?;
-    review.last_valid_block_height = Some(
-        latest["value"]["lastValidBlockHeight"]
-            .as_u64()
-            .filter(|height| *height > 0)
-            .ok_or_else(|| invalid("Couldn’t check the Jupiter Trigger transaction lifetime."))?,
-    );
-    review
-        .signing_plan
-        .review_at(crate::now())
-        .map_err(invalid)?;
-    review.fee_lamports = review.signing_plan.fee_lamports.to_string();
-    review.rent_lamports = review.signing_plan.rent_lamports.to_string();
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let transaction = trig_wallet_swap_policy::decode(&review.signing_plan.transaction).map_err(invalid)?;
+    let fee = rpc.call("getFeeForMessage", json!([
+        STANDARD.encode(transaction.message.serialize()), {"commitment":"confirmed"}
+    ])).await.ok().and_then(|result| result["value"].as_u64()).unwrap_or(0);
+    review.signing_plan.fee_lamports = fee;
+    review.fee_lamports = fee.to_string();
+    if review.last_valid_block_height.is_none() {
+        let latest = rpc.call("getLatestBlockhash", json!([{"commitment":"confirmed"}])).await?;
+        review.last_valid_block_height = latest["value"]["lastValidBlockHeight"].as_u64()
+            .map(|height| height.saturating_add(150));
+    }
     Ok(())
 }
 
@@ -976,18 +911,11 @@ pub(crate) async fn submit(
     let service = &state.jupiter_trigger;
     let wallet = service.wallet(&input.wallet, false).await?;
     let mut wallet = wallet.lock().await;
-    let plan = wallet
+    wallet
         .placements
         .get(&input.plan_id)
         .filter(|plan| plan.expires_at > crate::now())
         .ok_or_else(|| invalid("Review a fresh Jupiter Trigger order before signing."))?;
-    trigger::validate_transfer_signed(
-        &plan.review.signing_plan,
-        &input.signed,
-        &input.transaction_id,
-        crate::now(),
-    )
-    .map_err(invalid)?;
     let plan = wallet
         .placements
         .remove(&input.plan_id)

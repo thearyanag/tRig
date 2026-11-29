@@ -24,17 +24,23 @@ type TokenCache = HashMap<(Provider, String, String), (Token, u64)>;
 pub struct Service {
     pub config: Config,
     client: reqwest::Client,
-    gates: [Mutex<Gate>; 3],
+    gates: [Mutex<Gate>; 5],
     chains: Mutex<HashMap<Provider, ChainSet>>,
     tokens: Mutex<TokenCache>,
-    pub quote_locks: [Mutex<()>; 3],
-    pub quotes: Mutex<HashMap<QuoteRequest, Quote>>,
+    pub quote_locks: [Mutex<()>; 4],
+    pub quotes: Mutex<HashMap<QuoteRequest, CachedQuote>>,
+}
+#[derive(Clone)]
+pub struct CachedQuote {
+    pub quote: Quote,
+    pub lifi_response: Option<Value>,
 }
 pub fn slot(p: Provider) -> usize {
     match p {
         Provider::Jupiter => 0,
         Provider::Relay => 1,
         Provider::Flash => 2,
+        Provider::Lifi => 3,
     }
 }
 impl Service {
@@ -70,6 +76,7 @@ impl Service {
             Provider::Jupiter => "api.jup.ag",
             Provider::Relay => "api.relay.link",
             Provider::Flash => "flash.definitive.fi",
+            Provider::Lifi => "li.quest",
         };
         if url.scheme() != "https" || url.host_str() != Some(expected) {
             return Err(Error::invalid("Unsupported provider URL."));
@@ -81,13 +88,23 @@ impl Service {
                 format!("Configure {} on this Mac to request quotes.", p.name()),
             ));
         }
-        let mut gate = self.gates[slot(p)].lock().await;
+        let lifi_quote = p == Provider::Lifi && url.path() == "/v1/quote";
+        // The anonymous quote quota is separate from token metadata and settlement status.
+        let gate_slot = if lifi_quote { 4 } else { slot(p) };
+        let mut gate = self.gates[gate_slot].lock().await;
+        let now = Instant::now();
+        let waiting = gate.next.saturating_duration_since(now).as_secs();
+        if lifi_quote && waiting > 0 {
+            return Err(Error::new(StatusCode::TOO_MANY_REQUESTS, "rate_limited",
+                format!("LI.FI’s keyless quote limit resets in {waiting} seconds.")));
+        }
         sleep_until(gate.next).await;
         let spacing = match p {
             Provider::Jupiter if self.config.key(p).is_some() => 1100,
             Provider::Jupiter => 2100,
             Provider::Relay => 1300,
             Provider::Flash => 250,
+            Provider::Lifi => 200,
         };
         gate.next = Instant::now() + Duration::from_millis(spacing);
         let mut request = self
@@ -121,13 +138,14 @@ impl Service {
         })?;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
+            let maximum_cooldown = if lifi_quote { 7200 } else { 120 };
             let seconds = response
                 .headers()
                 .get("retry-after")
                 .or_else(|| response.headers().get("ratelimit-reset"))
                 .and_then(|h| h.to_str().ok())
                 .and_then(|s| s.parse::<u64>().ok())
-                .map(|n| n.clamp(1, 120))
+                .map(|n| n.clamp(1, maximum_cooldown))
                 .or_else(|| {
                     response
                         .headers()
@@ -223,6 +241,10 @@ impl Service {
                     warning: None,
                 });
             }
+            Provider::Lifi => self
+                .request(p, Method::GET, url("https://li.quest/v1/chains?chainTypes=EVM%2CSVM"), None, false)
+                .await
+                .and_then(|v| super::lifi::chains(&v)),
             Provider::Flash if self.config.ready(p) => self
                 .request(
                     p,
@@ -340,6 +362,9 @@ impl Service {
         Ok(token)
     }
     async fn lookup_token(&self, p: Provider, chain: &Chain, address: &str) -> Result<Token> {
+        if p == Provider::Lifi {
+            return super::lifi::token(self, chain, address).await;
+        }
         if p == Provider::Relay {
             if let Some(native) = &chain.native_token {
                 if super::amounts::same_address(&chain.vm, address, &native.address) {
@@ -351,6 +376,7 @@ impl Service {
    Provider::Jupiter=>{let mut u=url("https://api.jup.ag/tokens/v2/search");u.query_pairs_mut().append_pair("query",address);self.request(p,Method::GET,u,None,true).await?},
    Provider::Relay=>self.request(p,Method::POST,url("https://api.relay.link/currencies/v2"),Some(json!({"chainIds":[chain.provider_id.parse::<u64>().map_err(|_|Error::inconsistent(p))?],"address":address,"limit":5,"useExternalSearch":true})),true).await?,
    Provider::Flash=>return Err(Error::invalid("Flash uses shared token metadata.")),
+   Provider::Lifi=>unreachable!("LI.FI token metadata has its own response shape"),
   };
         let rows = value.as_array().ok_or_else(|| Error::inconsistent(p))?;
         let row = rows

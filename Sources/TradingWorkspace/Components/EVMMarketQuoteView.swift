@@ -36,7 +36,7 @@ struct EVMMarketQuoteView: View {
   }
   private var request: ExecutionQuoteRequest {
     ExecutionQuoteRequest(
-      provider: funding == nil ? nil : .relay, side: trade.side.rawValue.lowercased(),
+      provider: nil, side: trade.side.rawValue.lowercased(),
       input: .init(chain: inputAsset?.chainID ?? "", address: inputAsset?.id ?? ""),
       output: .init(chain: outputAsset?.chainID ?? "", address: outputAsset?.id ?? ""),
       amount: trade.quoteAmount, orderType: .market,
@@ -156,14 +156,9 @@ struct EVMMarketQuoteView: View {
           }.buttonStyle(TerminalControlStyle.primary)
           .disabled(
             !request.isValid || !validContext || store.isLoading || asset.marketQuotes == false)
-          if let quote, quote.provider == .relay, let funding, let walletStore {
-            if fundingFamily == .evm {
-              RelayExecutionButton(request: request, wallet: funding.wallet, account: funding.account,
-                quote: quote).environment(walletStore).id(quote.id)
-            } else {
-              RelaySolanaExecutionButton(request: request, wallet: funding.wallet, account: funding.account,
-                quote: quote).environment(walletStore).id(quote.id)
-            }
+          if let quote, quote.provider.usesMarketTrade, let funding, let walletStore {
+            MarketTradeButton(request: request, wallet: funding.wallet, account: funding.account,
+              quote: quote).environment(walletStore).id(quote.id)
           } else if asset.marketQuotes == false {
             Text("Market quotes are unavailable on this network.")
               .font(AppTypography.caption).foregroundStyle(.secondary)

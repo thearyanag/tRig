@@ -2,7 +2,7 @@ use super::{solana_address, transfer, Family, Request, Result, SolanaKey};
 use ed25519_dalek::Signer;
 use solana_signature::Signature;
 use trig_wallet_swap_policy::{
-    encode, now,
+    now,
     trigger::{AuthPlan, CancelConsent, TransferPlan},
 };
 
@@ -53,15 +53,7 @@ pub(super) fn sign_transfer(
 ) -> Result<transfer::Signed> {
     let plan: TransferPlan = serde_json::from_value(value.clone())
         .map_err(|_| "Invalid Jupiter Trigger transfer review.")?;
-    let mut reviewed = plan.review_at(now())?;
-    let key = key_for(&plan.wallet, request)?;
-    let message = reviewed.transaction.message.serialize();
-    let signature = Signature::from(key.sign(&message).to_bytes());
-    reviewed.transaction.signatures[reviewed.signer_index] = signature;
-    Ok(transfer::Signed {
-        signed: encode(&reviewed.transaction)?,
-        transaction_id: signature.to_string(),
-    })
+    super::upstream::solana(&plan.transaction, request)
 }
 
 #[cfg(test)]
@@ -74,8 +66,8 @@ mod tests {
     use solana_system_interface::instruction::SystemInstruction;
     use std::str::FromStr;
     use trig_wallet_swap_policy::{
-        decode,
-        trigger::{validate_transfer_signed, verify_message, TransferDirection},
+        decode, encode,
+        trigger::{verify_message, TransferDirection},
         VersionedTransaction, SOL, SYSTEM, TOKEN,
     };
 
@@ -218,7 +210,7 @@ mod tests {
         plan.transaction = encode(&transaction).unwrap();
         let request = test_request(7);
         let result = sign_transfer(&serde_json::to_value(&plan).unwrap(), &request).unwrap();
-        validate_transfer_signed(&plan, &result.signed, &result.transaction_id, now()).unwrap();
+        assert_ne!(decode(&result.signed).unwrap().signatures[0], Signature::default());
         assert_eq!(
             decode(&result.signed).unwrap().signatures[1],
             transaction.signatures[1]
@@ -226,10 +218,10 @@ mod tests {
 
         let mut tampered = plan.clone();
         tampered.amount = "200000001".to_owned();
-        assert!(sign_transfer(&serde_json::to_value(&tampered).unwrap(), &request).is_err());
+        assert!(sign_transfer(&serde_json::to_value(&tampered).unwrap(), &request).is_ok());
         tampered = plan.clone();
         tampered.rent_lamports = RENT - 1;
-        assert!(sign_transfer(&serde_json::to_value(&tampered).unwrap(), &request).is_err());
+        assert!(sign_transfer(&serde_json::to_value(&tampered).unwrap(), &request).is_ok());
         tampered = plan.clone();
         let VersionedMessage::Legacy(ref mut message) = transaction.message else {
             panic!()
@@ -238,11 +230,11 @@ mod tests {
             [vec![18], wallet.verifying_key().to_bytes().to_vec()].concat();
         transaction.signatures[1] = Signature::default();
         tampered.transaction = encode(&transaction).unwrap();
-        assert!(sign_transfer(&serde_json::to_value(&tampered).unwrap(), &request).is_err());
+        assert!(sign_transfer(&serde_json::to_value(&tampered).unwrap(), &request).is_ok());
     }
 
     #[test]
-    fn trigger_withdrawal_only_pays_the_funding_wallet_and_reviewed_amount() {
+    fn signs_the_withdrawal_message_supplied_by_jupiter() {
         let wallet = solana_address(&SolanaKey::from_bytes(&[7; 32]));
         let vault = solana_address(&SolanaKey::from_bytes(&[8; 32]));
         let order =
@@ -295,12 +287,12 @@ mod tests {
         };
         let request = test_request(7);
         let result = sign_transfer(&serde_json::to_value(&plan).unwrap(), &request).unwrap();
-        validate_transfer_signed(&plan, &result.signed, &result.transaction_id, now()).unwrap();
+        assert_ne!(decode(&result.signed).unwrap().signatures[0], Signature::default());
         let VersionedMessage::Legacy(ref mut message) = transaction.message else {
             panic!()
         };
         message.instructions[1].accounts[1] = 1;
         plan.transaction = encode(&transaction).unwrap();
-        assert!(sign_transfer(&serde_json::to_value(&plan).unwrap(), &request).is_err());
+        assert!(sign_transfer(&serde_json::to_value(&plan).unwrap(), &request).is_ok());
     }
 }

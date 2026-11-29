@@ -52,7 +52,7 @@ struct ExecutionQuoteView: View {
   }
   private var supportsWalletRoute: Bool {
     orderType == .market
-      && (selectedProvider == nil || selectedProvider == .relay)
+      && (selectedProvider?.usesMarketTrade ?? true)
       && (fromChain.hasPrefix("eip155:") || (fromChain == "solana" && fromChain != toChain))
       && (toChain == "solana" || toChain.hasPrefix("eip155:"))
   }
@@ -77,7 +77,7 @@ struct ExecutionQuoteView: View {
   private var request: ExecutionQuoteRequest {
     let enteredRecipient = recipient.trimmingCharacters(in: .whitespacesAndNewlines)
     return ExecutionQuoteRequest(
-      provider: funding == nil ? selectedProvider : .relay,
+      provider: selectedProvider,
       side: orderType == .stopLoss ? "sell" : quoteSide,
       input: ExecutionTokenRef(
         chain: fromChain, address: fromAddress.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -208,7 +208,7 @@ struct ExecutionQuoteView: View {
       if !availableOrderTypes.contains(orderType) {
         orderType = availableOrderTypes.first ?? .market
       }
-      if provider == "relay" || fromChain != toChain { showAddressContext = true }
+      if selectedProvider?.usesMarketTrade == true || fromChain != toChain { showAddressContext = true }
       let available = chains.map(\.id)
       if !available.isEmpty {
         if !available.contains(fromChain) {
@@ -282,8 +282,8 @@ struct ExecutionQuoteView: View {
   }
 
   @ViewBuilder private func nativeTokenPicker(side: String) -> some View {
-    let networks = providerStore.providers.first { $0.id == .relay }?.chains ?? []
-    if orderType == .market, selectedProvider == nil || selectedProvider == .relay,
+    let networks = chains
+    if orderType == .market, selectedProvider?.usesMarketTrade ?? true,
       networks.contains(where: { $0.enabled && $0.nativeToken != nil }) {
       Menu("Native tokens") {
         ForEach(networks.filter(\.enabled)) { network in
@@ -292,7 +292,6 @@ struct ExecutionQuoteView: View {
               select(Asset(id: native.address, name: native.symbol, symbol: native.symbol,
                 network: network.name, pool: "", decimals: native.decimals, priceUsd: nil,
                 chainId: network.id), side: side)
-              provider = ExecutionProvider.relay.rawValue
             }
           }
         }
@@ -396,16 +395,10 @@ struct ExecutionQuoteView: View {
   }
 
   @ViewBuilder private func walletExecution(_ quote: ExecutionQuote) -> some View {
-    if quote.provider == .relay, let funding {
-      if fundingFamily == .evm {
-        RelayExecutionButton(request: request, wallet: funding.wallet,
-          account: funding.account, quote: quote)
-          .id(quote.id)
-      } else {
-        RelaySolanaExecutionButton(request: request, wallet: funding.wallet,
-          account: funding.account, quote: quote)
-          .id(quote.id)
-      }
+    if quote.provider.usesMarketTrade, let funding {
+      MarketTradeButton(request: request, wallet: funding.wallet,
+        account: funding.account, quote: quote)
+        .id(quote.id)
     }
   }
 

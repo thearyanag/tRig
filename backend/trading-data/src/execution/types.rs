@@ -11,6 +11,7 @@ use serde_json::json;
 pub enum Provider {
     Jupiter,
     Relay,
+    Lifi,
     Flash,
 }
 impl Provider {
@@ -18,6 +19,7 @@ impl Provider {
         match self {
             Self::Jupiter => "Jupiter",
             Self::Relay => "Relay",
+            Self::Lifi => "LI.FI",
             Self::Flash => "Definitive Flash",
         }
     }

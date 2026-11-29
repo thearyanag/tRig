@@ -131,7 +131,7 @@ private struct FlashOrderConfirmation: View {
       return "Review the setup, then wait for it to confirm in Activity before reviewing the order again."
     }
     if review.approval != nil {
-      return "Approve this exact amount first. Once the transaction confirms, review the order again to place it."
+      return "Flash supplied this approval. Once it confirms, review the order again to place it."
     }
     if isStop { return "Flash monitors this trigger. If it fires, the fill price can differ from the trigger price." }
     return "Flash monitors this limit and can fill it in parts. Available balance is shared with other orders."
@@ -243,7 +243,7 @@ private struct FlashOrderConfirmation: View {
       placed("Approval confirmed. Review a fresh order to place it.")
     case .pending:
       placed("Check approval in Activity. Review a fresh order after it confirms.")
-    case .failed, .expired:
+    case .failed, .expired, .partial, .refunded:
       placed("Approval failed. Review a fresh order to try again.")
     }
     dismiss()
@@ -269,7 +269,7 @@ private struct FlashOrderConfirmation: View {
       placed("Setup confirmed. Review a fresh order to place it.")
     case .pending:
       placed("Check setup in Activity. Review a fresh order after it confirms.")
-    case .failed, .expired:
+    case .failed, .expired, .partial, .refunded:
       placed("Setup failed. Review a fresh order to try again.")
     }
     dismiss()

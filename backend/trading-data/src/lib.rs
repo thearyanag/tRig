@@ -5,13 +5,15 @@ mod flash_orders;
 mod flash_placement;
 mod jupiter_swap;
 mod jupiter_trigger;
+mod lifi_trade;
 pub mod market;
+mod market_trade;
 pub mod models;
 pub mod portfolio;
 pub mod quotes;
-mod relay_solana_trade;
 mod relay_trade;
 pub mod research;
+mod upstream_trade;
 pub mod wallet;
 mod wallet_holdings;
 
@@ -53,8 +55,8 @@ pub struct AppState {
     execution: Arc<execution::service::Service>,
     jupiter_swaps: Arc<jupiter_swap::Plans>,
     jupiter_trigger: Arc<jupiter_trigger::Service>,
+    market_trades: Arc<market_trade::Plans>,
     flash_placement: Arc<flash_placement::FlashPlacement>,
-    relay_solana_trade: Arc<relay_solana_trade::Plans>,
     market: Arc<market::Cache>,
     market_db: Arc<market::storage::Repository>,
     upstream: Arc<Mutex<HashMap<String, (Instant, serde_json::Value)>>>,
@@ -79,8 +81,8 @@ pub fn router(
         execution: execution::service::Service::new(quote_config)?,
         jupiter_swaps: Arc::default(),
         jupiter_trigger: Arc::new(jupiter_trigger::Service::open(database)?),
+        market_trades: Arc::default(),
         flash_placement: Arc::new(flash_placement::FlashPlacement::open(database)?),
-        relay_solana_trade: Arc::default(),
         market: Arc::new(market::Cache::default()),
         market_db: Arc::new(market::storage::Repository::open(database)?),
         upstream: Arc::new(Mutex::new(HashMap::new())),
@@ -133,10 +135,10 @@ pub fn router(
         .route("/api/flash/orders/submit", post(flash_placement::submit))
         .route("/api/flash/orders/approve", post(flash_placement::approve))
         .route("/api/flash/orders/setup-solana", post(flash_placement::setup_solana))
-        .route("/api/wallet/trade/relay/prepare", post(relay_trade::prepare))
         .route("/api/wallet/trade/relay/status", get(relay_trade::status))
-        .route("/api/wallet/trade/relay/solana/prepare", post(relay_solana_trade::prepare))
-        .route("/api/wallet/trade/relay/solana/submit", post(relay_solana_trade::submit))
+        .route("/api/wallet/trade/market/prepare", post(market_trade::prepare))
+        .route("/api/wallet/trade/market/submit", post(market_trade::submit))
+        .route("/api/wallet/trade/market/status", get(market_trade::status))
         .route("/api/quotes/providers", get(execution::catalog))
         .route(
             "/api/quotes/quote",

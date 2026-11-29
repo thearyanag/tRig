@@ -90,7 +90,8 @@ private struct JupiterTriggerDepositConfirmation: View {
           Text(verbatim: review.signingPlan.vault).font(AppTypography.caption).monospaced()
             .textSelection(.enabled)
         }
-        LabeledContent("Network fee", value: "\(JupiterSwapPlan.units(review.feeLamports, decimals: 9)) SOL")
+        LabeledContent("Network fee", value: review.feeLamports == "0"
+          ? "—" : "\(JupiterSwapPlan.units(review.feeLamports, decimals: 9)) SOL")
         if review.rentLamports != "0" {
           LabeledContent("Account rent", value: "\(JupiterSwapPlan.units(review.rentLamports, decimals: 9)) SOL")
         }

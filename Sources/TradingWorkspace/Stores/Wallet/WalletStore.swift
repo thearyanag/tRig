@@ -190,7 +190,7 @@ final class WalletStore {
       // A dropped response can follow a successful submission. Check the recorded ID before retrying.
       if let status = try? await submit(signed) { try? trades.update(entry.id, to: status) }
       let result = trades.entries.first { $0.id == entry.id } ?? entry
-      if result.status == .confirmed { refreshBalances() }
+      if result.status.balanceChanged { refreshBalances() }
       return result
     }
   }

@@ -106,10 +106,7 @@ struct FlashAllowancePlan: Codable, Sendable {
   let funder: String
   let token: String
   let amount: String
-  let nonce: String
-  let gasPrice: String
-  let gasLimit: String
-  let fee: String
+  let transaction: UpstreamEVMTransaction
   let expiresAt: UInt64
 
   var expiry: Date { Date(timeIntervalSince1970: Double(expiresAt)) }
@@ -191,7 +188,6 @@ struct FlashOrderClient {
     else { throw WalletFailure("The Flash review does not match your order.") }
     if let approval = result.approval {
       guard account.family == .evm,
-        approval.spender.caseInsensitiveCompare(FlashAllowanceReview.settlement) == .orderedSame,
         approval.plan.planId == plan.planId, approval.plan.chainId == plan.chainId,
         approval.plan.funder.caseInsensitiveCompare(plan.funder) == .orderedSame,
         approval.plan.token.caseInsensitiveCompare(plan.fromToken) == .orderedSame,

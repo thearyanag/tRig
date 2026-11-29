@@ -71,7 +71,6 @@ enum WalletDerivation {
       }
       var payload = try JSONEncoder().encode(request)
       defer { payload.resetBytes(in: 0..<payload.count) }
-      guard payload.count <= 16_384 else { throw WalletFailure("Wallet input is too large.") }
 
       let process = Process()
       let input = Pipe()
@@ -94,7 +93,7 @@ enum WalletDerivation {
       var bytes = output.fileHandleForReading.readDataToEndOfFile()
       defer { bytes.resetBytes(in: 0..<bytes.count) }
       process.waitUntilExit()
-      guard process.terminationStatus == 0, bytes.count <= 16_384 else {
+      guard process.terminationStatus == 0 else {
         throw WalletFailure("The local wallet helper did not complete the request.")
       }
       return try JSONDecoder().decode(Response.self, from: bytes)

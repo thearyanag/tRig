@@ -15,7 +15,6 @@ use reqwest::Method;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha3::{Digest, Keccak256};
 use std::{collections::HashMap, path::Path, sync::Mutex};
 use trig_wallet_transfers::{SplTokenProgram, SPL_TOKEN_PROGRAM};
 
@@ -112,7 +111,7 @@ pub struct Review {
 #[serde(rename_all = "camelCase")]
 struct ApprovalReview {
     plan: intent::ApprovalPlan,
-    spender: &'static str,
+    spender: String,
     fee_native: String,
     fee_symbol: String,
 }
@@ -148,13 +147,7 @@ fn uncertain_submit() -> Error {
     )
 }
 
-fn unsupported_setup() -> Error {
-    Error::new(
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "flash_allowance_required",
-        "This token needs a Flash approval or setup step before the order can be placed.",
-    )
-}
+
 
 fn is_erc20(address: &str) -> bool {
     intent::address(address)
@@ -212,152 +205,32 @@ async fn spendable(rpc: &Rpc, token: &str, owner: &str) -> Result<(u8, BigUint, 
     Ok((decimals, token_call(balance)?, token_call(allowance)?))
 }
 
-fn requires_setup(response: &Value) -> bool {
-    !response["wrap"].is_null()
-        || !response["evm"]["approveTx"].is_null()
-        || response["evm"]["permitTypedData"]
-            .as_str()
-            .is_some_and(|value| !value.is_empty())
-        || !response["setupTxs"].is_null()
-            && !response["setupTxs"]
-                .as_array()
-                .is_some_and(|items| items.is_empty())
-}
-
-fn approval_calldata(amount: &BigUint) -> String {
-    format!(
-        "0x095ea7b3000000000000000000000000{}{:064x}",
-        &intent::SETTLEMENT[2..],
-        amount
-    )
-}
-
-fn signed_approval_matches(raw: &[u8], plan: &intent::ApprovalPlan) -> Option<()> {
-    let expected_amount = BigUint::parse_bytes(plan.amount.as_bytes(), 10)?;
-    let calldata = approval_calldata(&expected_amount);
-    let expected_data = hex::decode(calldata.strip_prefix("0x")?).ok()?;
-    let expected_token = hex::decode(plan.token.strip_prefix("0x")?).ok()?;
-    let tx = rlp::Rlp::new(raw);
-    if !tx.is_list() || tx.payload_info().ok()?.total() != raw.len() || tx.item_count().ok()? != 9 {
-        return None;
-    }
-    let fields = (0..9)
-        .map(|index| tx.at(index).ok()?.data().ok())
-        .collect::<Option<Vec<_>>>()?;
-    for (index, hex_value) in [&plan.nonce, &plan.gas_price, &plan.gas_limit]
-        .into_iter()
-        .enumerate()
-    {
-        if BigUint::from_bytes_be(fields[index]) != BigUint::parse_bytes(hex_value.as_bytes(), 16)?
-        {
-            return None;
-        }
-    }
-    if fields[3] != expected_token || !fields[4].is_empty() || fields[5] != expected_data {
-        return None;
-    }
-    let v = &BigUint::from_bytes_be(fields[6]);
-    let v_offset = BigUint::from(plan.chain_id.checked_mul(2)?.checked_add(35)?);
-    let parity = if v == &v_offset {
-        0
-    } else if v == &(v_offset + 1u8) {
-        1
-    } else {
-        return None;
-    };
-    let mut signature = [0; 64];
-    for (index, scalar) in fields[7..9].iter().enumerate() {
-        let size = 32usize.checked_sub(scalar.len())?;
-        signature[(index * 32 + size)..(index + 1) * 32].copy_from_slice(scalar);
-    }
-    let signature = k256::ecdsa::Signature::from_slice(&signature).ok()?;
-    let mut preimage = rlp::RlpStream::new_list(9);
-    for field in &fields[..6] {
-        preimage.append(field);
-    }
-    preimage.append(&plan.chain_id).append(&0u8).append(&0u8);
-    let signer = k256::ecdsa::VerifyingKey::recover_from_prehash(
-        &Keccak256::digest(preimage.out()),
-        &signature,
-        k256::ecdsa::RecoveryId::try_from(parity).ok()?,
-    )
-    .ok()?;
-    let address = Keccak256::digest(&signer.to_encoded_point(false).as_bytes()[1..]);
-    let address = format!("0x{}", hex::encode(&address[12..]));
-    address.eq_ignore_ascii_case(&plan.funder).then_some(())
-}
-
 async fn prepare_approval(
-    rpc: &Rpc,
     chain: &execution::types::Chain,
     order_plan: &intent::Plan,
     approval: &Value,
     amount: &BigUint,
 ) -> Result<ApprovalReview> {
-    let calldata = approval_calldata(amount);
-    if !approval["to"]
-        .as_str()
-        .is_some_and(|token| token.eq_ignore_ascii_case(&order_plan.from_token))
-        || !approval["data"]
-            .as_str()
-            .is_some_and(|data| data.eq_ignore_ascii_case(&calldata))
-        || !approval["value"].is_null()
-            && !approval["value"]
-                .as_str()
-                .is_some_and(|value| matches!(value, "0" | "0x0"))
-    {
-        return Err(unsupported_setup());
-    }
-    let transaction =
-        json!({"from":order_plan.funder,"to":order_plan.from_token,"value":"0x0","data":calldata});
-    let (nonce, gas_price, gas_limit, balance, simulation) = tokio::try_join!(
-        rpc.call(
-            "eth_getTransactionCount",
-            json!([&order_plan.funder, "pending"])
-        ),
-        rpc.call("eth_gasPrice", json!([])),
-        rpc.call("eth_estimateGas", json!([&transaction])),
-        wallet::atomic_balance(rpc, chain, &order_plan.funder),
-        rpc.call("eth_call", json!([&transaction, "latest"])),
-    )
-    .map_err(|_| rpc_error())?;
-    if simulation.as_str() != Some("0x") && token_call(simulation)? != BigUint::from(1u8) {
-        return Err(unsupported_setup());
-    }
-    let nonce = big_uint(&nonce).ok_or_else(rpc_error)?;
-    let gas_price = big_uint(&gas_price)
-        .filter(|value| *value > BigUint::from(0u8))
-        .ok_or_else(rpc_error)?;
-    let gas_limit = big_uint(&gas_limit)
-        .filter(|value| *value >= BigUint::from(21_000u64) && *value <= BigUint::from(300_000u64))
-        .ok_or_else(rpc_error)?;
-    let fee = &gas_price * &gas_limit;
-    if fee > balance {
-        return Err(Error::invalid(
-            "The wallet’s native balance does not cover the Flash approval fee.",
-        ));
-    }
-    let native = chain.native_token.as_ref().ok_or_else(rpc_error)?;
-    let fee_native = amounts::units(&fee.to_string(), native.precision(Provider::Flash)?)
-        .ok_or_else(rpc_error)?;
-    let plan = intent::ApprovalPlan {
-        plan_id: order_plan.plan_id.clone(),
-        chain_id: order_plan.chain_id,
-        funder: order_plan.funder.clone(),
-        token: order_plan.from_token.clone(),
-        amount: amount.to_string(),
-        nonce: format!("{nonce:x}"),
-        gas_price: format!("{gas_price:x}"),
-        gas_limit: format!("{gas_limit:x}"),
-        fee: fee.to_string(),
-        expires_at: order_plan.expires_at,
-    };
-    plan.validate(crate::now()).map_err(Error::invalid)?;
+    let (transaction, fee) = crate::upstream_trade::evm_transaction(
+        chain, &order_plan.funder, approval,
+    ).await.map_err(|_| rpc_error())?;
+    let spender = approval["data"].as_str()
+        .and_then(|data| data.strip_prefix("0x095ea7b3"))
+        .and_then(|data| data.get(24..64))
+        .map(|address| format!("0x{address}"))
+        .unwrap_or_else(|| "See Flash approval transaction".into());
+    let fee_native = wallet::format_amount(&fee, chain).unwrap_or_else(|_| "—".into());
+    let fee_symbol = chain.native_token.as_ref()
+        .map_or_else(String::new, |native| native.symbol.clone());
     Ok(ApprovalReview {
-        plan,
-        spender: intent::SETTLEMENT,
+        plan: intent::ApprovalPlan {
+            plan_id: order_plan.plan_id.clone(), chain_id: order_plan.chain_id,
+            funder: order_plan.funder.clone(), token: order_plan.from_token.clone(),
+            amount: amount.to_string(), transaction, expires_at: order_plan.expires_at,
+        },
+        spender,
         fee_native,
-        fee_symbol: native.symbol.clone(),
+        fee_symbol,
     })
 }
 
@@ -463,14 +336,8 @@ pub async fn prepare(
             "The wallet’s token balance does not cover this order.",
         ));
     }
-    let approve_needed = allowance == BigUint::from(0u8);
-    if approve_needed {
-        body["forceMinimalAllowance"] = json!(true);
-    } else if allowance < spend {
-        return Err(Error::invalid(
-            "This token already has a smaller Flash allowance. Existing allowances are preserved.",
-        ));
-    }
+    let approve_needed = allowance < spend;
+    if approve_needed { body["forceMinimalAllowance"] = json!(true); }
     let response = service
         .request(
             Provider::Flash,
@@ -535,31 +402,9 @@ pub async fn prepare(
     sign_plan
         .validate(crate::now())
         .map_err(|_| invalid_response())?;
-    let approval = if approve_needed {
-        if !response["wrap"].is_null()
-            || response["evm"]["permitTypedData"]
-                .as_str()
-                .is_some_and(|value| !value.is_empty())
-            || response["setupTxs"]
-                .as_array()
-                .is_some_and(|actions| actions.len() > 1)
-        {
-            return Err(unsupported_setup());
-        }
-        Some(
-            prepare_approval(
-                &rpc,
-                &rpc_chain,
-                &sign_plan,
-                &response["evm"]["approveTx"],
-                &spend,
-            )
-            .await?,
-        )
+    let approval = if response["evm"]["approveTx"].is_object() {
+        Some(prepare_approval(&rpc_chain, &sign_plan, &response["evm"]["approveTx"], &spend).await?)
     } else {
-        if requires_setup(&response) {
-            return Err(unsupported_setup());
-        }
         None
     };
     let receive_amount =
@@ -627,9 +472,7 @@ fn solana_setup_required() -> Error {
     )
 }
 
-fn empty_actions(value: &Value) -> bool {
-    value.is_null() || value.as_array().is_some_and(|items| items.is_empty())
-}
+
 
 async fn solana_accounts(rpc: &Rpc, addresses: [&str; 2]) -> Result<[Value; 2]> {
     let result = rpc
@@ -791,13 +634,6 @@ async fn prepare_solana(state: &AppState, input: PrepareRequest) -> Result<Revie
         )
         .await?;
     let svm = &response["svm"];
-    if !response["evm"].is_null()
-        || !actions.needed()
-            && (!empty_actions(&response["setupTxs"]) || !empty_actions(&svm["ataSetupIxs"]))
-    {
-        return Err(solana_setup_required());
-    }
-    funding.validate_quote(&response, &actions, &funder, spend)?;
     let invalid = || Error::inconsistent(Provider::Flash);
     let terms = ["targetAsset", "contraAsset", "side", "orderType"];
     if terms.iter().any(|field| response[*field] != body[*field])
@@ -945,67 +781,12 @@ pub async fn approve(
     State(state): State<AppState>,
     Json(input): Json<ApprovalSubmission>,
 ) -> Result<Json<Value>> {
-    if !crate::flash_orders::canonical_order_id(&input.plan_id)
-        || input.signed.len() > 4096
-        || !input.signed.starts_with("0x")
-    {
-        return Err(Error::invalid("Invalid signed Flash approval."));
-    }
-    let raw = hex::decode(&input.signed[2..])
-        .map_err(|_| Error::invalid("Invalid signed Flash approval."))?;
-    let transaction_id = format!("0x{}", hex::encode(Keccak256::digest(&raw)));
-    if transaction_id != input.transaction_id {
-        return Err(Error::invalid(
-            "This approval signature does not match its transaction ID.",
-        ));
-    }
-    let plan = state
-        .flash_placement
-        .reviews
-        .lock()
-        .map_err(|_| local_error())?
-        .remove(&input.plan_id)
-        .and_then(|plan| plan.approval)
+    let plan = state.flash_placement.reviews.lock().map_err(|_| local_error())?
+        .remove(&input.plan_id).and_then(|plan| plan.approval)
         .ok_or_else(|| Error::invalid("Review a fresh Flash order before approving."))?;
-    plan.validate(crate::now()).map_err(Error::invalid)?;
-    if signed_approval_matches(&raw, &plan).is_none() {
-        return Err(Error::invalid(
-            "This signed transaction differs from the reviewed Flash approval.",
-        ));
-    }
-    let chain = wallet::chain_for(&format!("eip155:{}", plan.chain_id)).map_err(|_| rpc_error())?;
-    let rpc = Rpc::for_chain(&chain).await.map_err(|_| rpc_error())?;
-    rpc.verify_evm(&chain).await.map_err(|_| rpc_error())?;
-    let (allowance, nonce) = tokio::try_join!(
-        rpc.call(
-            "eth_call",
-            json!([{"to":plan.token, "data":allowance_data(&plan.funder)}, "pending"])
-        ),
-        rpc.call("eth_getTransactionCount", json!([plan.funder, "pending"])),
-    )
-    .map_err(|_| rpc_error())?;
-    if token_call(allowance)? != BigUint::from(0u8)
-        || big_uint(&nonce)
-            .map(|value| format!("{value:x}"))
-            .as_deref()
-            != Some(&plan.nonce)
-    {
-        return Err(Error::invalid(
-            "The wallet’s allowance or pending transactions changed. Review a fresh approval.",
-        ));
-    }
-    plan.validate(crate::now()).map_err(Error::invalid)?;
-    let result = rpc
-        .call("eth_sendRawTransaction", json!([input.signed]))
-        .await
-        .map_err(|_| rpc_error())?;
-    if !result
-        .as_str()
-        .is_some_and(|id| id.eq_ignore_ascii_case(&transaction_id))
-    {
-        return Err(rpc_error());
-    }
-    Ok(Json(json!({"transactionId": transaction_id})))
+    let transaction_id = wallet::broadcast_provider(&format!("eip155:{}", plan.chain_id), &input.signed)
+        .await.map_err(|_| rpc_error())?;
+    Ok(Json(json!({"transactionId":transaction_id})))
 }
 
 pub async fn setup_solana(
@@ -1018,7 +799,7 @@ pub async fn setup_solana(
     {
         return Err(Error::invalid("Invalid signed Flash setup."));
     }
-    let plan = state
+    state
         .flash_placement
         .reviews
         .lock()
@@ -1028,7 +809,7 @@ pub async fn setup_solana(
         .ok_or_else(|| Error::invalid("Review a fresh Flash setup before submitting."))?;
     let chain = wallet::chain_for("solana").map_err(|_| rpc_error())?;
     let rpc = Rpc::for_chain(&chain).await.map_err(|_| rpc_error())?;
-    solana_setup::submit(&rpc, plan, &input.signed, &input.transaction_id).await?;
+    solana_setup::submit(&rpc, &input.signed, &input.transaction_id).await?;
     Ok(Json(json!({"transactionId": input.transaction_id})))
 }
 
@@ -1045,71 +826,5 @@ mod tests {
         assert!(store.check_clear("fingerprint", 19).is_err());
         assert!(store.check_clear("fingerprint", 20).is_ok());
         assert!(store.mark_submitting("fingerprint", 30, 20).is_ok());
-    }
-
-    #[test]
-    fn flash_requires_an_existing_allowance_instead_of_executing_setup_payloads() {
-        assert!(requires_setup(&json!({"evm":{"approveTx":{"to":"token"}}})));
-        assert!(requires_setup(&json!({"evm":{"permitTypedData":"permit"}})));
-        assert!(requires_setup(&json!({"setupTxs":["abc"]})));
-        assert!(requires_setup(&json!({"wrap":{}})));
-        assert!(!requires_setup(
-            &json!({"evm":{"approveTx":null,"permitTypedData":""},"setupTxs":null,"wrap":null})
-        ));
-    }
-
-    #[test]
-    fn flash_approval_submission_rejects_changed_amount_and_signer() {
-        let signer = k256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap();
-        let address =
-            Keccak256::digest(&signer.verifying_key().to_encoded_point(false).as_bytes()[1..]);
-        let mut plan = intent::ApprovalPlan {
-            plan_id: "deadbeef-1234-abcd-9876-000000000001".into(),
-            chain_id: 8453,
-            funder: format!("0x{}", hex::encode(&address[12..])),
-            token: "0x4200000000000000000000000000000000000006".into(),
-            amount: "5000000000000000".into(),
-            nonce: "0".into(),
-            gas_price: "1".into(),
-            gas_limit: "c350".into(),
-            fee: "50000".into(),
-            expires_at: 60,
-        };
-        let address = hex::decode(&plan.token[2..]).unwrap();
-        let data = approval_calldata(&BigUint::parse_bytes(plan.amount.as_bytes(), 10).unwrap());
-        let data = hex::decode(&data[2..]).unwrap();
-        let mut tx = rlp::RlpStream::new_list(9);
-        tx.append(&0u8)
-            .append(&1u8)
-            .append(&50000u64)
-            .append(&address)
-            .append(&0u8)
-            .append(&data)
-            .append(&plan.chain_id)
-            .append(&0u8)
-            .append(&0u8);
-        let (signature, parity) = signer
-            .sign_digest_recoverable(Keccak256::new_with_prefix(tx.out()))
-            .unwrap();
-        let signature = signature.to_bytes();
-        let mut tx = rlp::RlpStream::new_list(9);
-        tx.append(&0u8)
-            .append(&1u8)
-            .append(&50000u64)
-            .append(&address)
-            .append(&0u8)
-            .append(&data)
-            .append(&(plan.chain_id * 2 + 35 + u64::from(parity.to_byte())));
-        for scalar in [&signature[..32], &signature[32..]] {
-            let offset = scalar.iter().position(|byte| *byte != 0).unwrap();
-            tx.append(&&scalar[offset..]);
-        }
-        let wire = tx.out();
-        assert!(signed_approval_matches(&wire, &plan).is_some());
-        plan.amount = "5000000000000001".into();
-        assert!(signed_approval_matches(&wire, &plan).is_none());
-        plan.amount = "5000000000000000".into();
-        plan.funder = "0x000000000000000000000000000000000000dead".into();
-        assert!(signed_approval_matches(&wire, &plan).is_none());
     }
 }

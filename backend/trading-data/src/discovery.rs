@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::{collections::HashMap, time::Duration};
 use tokio::time::Instant;
 
-pub(crate) const MARKET_ROUTE_VERSION: u8 = 2;
+pub(crate) const MARKET_ROUTE_VERSION: u8 = 3;
 const ESTABLISHED_MARKET_AGE: Duration = Duration::from_secs(7 * 86400);
 // Matches the initial daily chart request, so validation warms that cache.
 const DAILY_HISTORY_LIMIT: usize = 300;

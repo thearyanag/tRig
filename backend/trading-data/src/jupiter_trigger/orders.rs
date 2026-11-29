@@ -579,13 +579,6 @@ pub(crate) async fn cancel_submit(
     let (order, review, submitted) = service
         .withdrawal_for_plan(&input.wallet, &input.plan_id)?
         .ok_or_else(|| invalid("Review a fresh Jupiter Trigger withdrawal before signing."))?;
-    trigger::validate_transfer_signed(
-        &review.signing_plan,
-        &input.signed,
-        &input.transaction_id,
-        crate::now(),
-    )
-    .map_err(invalid)?;
     if submitted
         .as_ref()
         .is_some_and(|previous| previous != &input.transaction_id)

@@ -11,11 +11,9 @@ use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 #[allow(dead_code)] // Shared with the backend, which also uses the review metadata and delegate pin.
 mod flash_intent;
 mod flash_order;
-mod jupiter_swap;
 mod jupiter_trigger;
-mod relay_solana;
-mod relay_trade;
 mod transfer;
+mod upstream;
 
 type Result<T> = std::result::Result<T, &'static str>;
 
@@ -217,17 +215,17 @@ fn handle(request: Request) -> Result<Response> {
                 transaction: Some(transaction),
             })
         }
-        "signJupiterSwap" | "signRelaySolana" | "signRelayEVM" | "signFlashOrder" | "signFlashCancel"
+        "signJupiterSwap" | "signUpstreamSolana" | "signUpstreamEVM" | "signFlashOrder" | "signFlashCancel"
         | "signFlashApproval" | "signFlashSolanaSetup" | "signJupiterTriggerAuth"
         | "signJupiterTriggerCancel" | "signJupiterTriggerTransfer" => {
             let plan = request.trade.as_ref().ok_or("A reviewed trade is required.")?;
             let transaction = match request.operation.as_str() {
-                "signJupiterSwap" => jupiter_swap::sign(plan, &request),
+                "signJupiterSwap" => upstream::solana_plan(plan, &request),
                 "signJupiterTriggerAuth" => jupiter_trigger::sign_auth(plan, &request),
                 "signJupiterTriggerCancel" => jupiter_trigger::sign_cancel(plan, &request),
                 "signJupiterTriggerTransfer" => jupiter_trigger::sign_transfer(plan, &request),
-                "signRelaySolana" => relay_solana::sign(plan, &request),
-                "signRelayEVM" => relay_trade::sign(plan, &request),
+                "signUpstreamSolana" => upstream::solana_plan(plan, &request),
+                "signUpstreamEVM" => upstream::evm(plan, &request),
                 "signFlashOrder" => flash_order::sign_order(plan, &request),
                 "signFlashApproval" => flash_order::sign_approval(plan, &request),
                 "signFlashSolanaSetup" => flash_order::sign_solana_setup(plan, &request),
@@ -245,14 +243,10 @@ fn handle(request: Request) -> Result<Response> {
 
 fn main() -> io::Result<()> {
     let mut data = Zeroizing::new(Vec::new());
-    io::stdin().lock().take(16_385).read_to_end(&mut data)?;
-    let result = if data.len() <= 16_384 {
-        serde_json::from_slice::<Request>(&data)
-            .map_err(|_| "Couldn’t read wallet request.")
-            .and_then(handle)
-    } else {
-        Err("Wallet input is too large.")
-    };
+    io::stdin().lock().read_to_end(&mut data)?;
+    let result = serde_json::from_slice::<Request>(&data)
+        .map_err(|_| "Couldn’t read wallet request.")
+        .and_then(handle);
     data.zeroize();
     let mut output = io::stdout().lock();
     match result {

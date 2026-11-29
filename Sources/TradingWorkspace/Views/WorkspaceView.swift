@@ -329,7 +329,7 @@ struct WorkspaceView: View {
   private func prepareMarket() async {
     let selected = workspace.selectedAsset
     let id = selected.identity
-    loadedMarketKey = selected.hasChart && selected.marketRouteVersion == 2 ? selected.marketKey : nil
+    loadedMarketKey = selected.hasChart && selected.marketRouteVersion == 3 ? selected.marketKey : nil
     marketError = nil
     do {
       let asset = try await AssetDiscoveryClient().resolve(selected.id, chain: selected.chainID)

@@ -23,32 +23,8 @@ struct JupiterSwapPlan: Decodable, Sendable {
   let lastValidBlockHeight: UInt64
   let outAmount: String
   let feeBps: Int
-  let inputBalance: String
-  let feeBalance: String
-  let wrappedSolReturned: String
-  let inputDecimals: Int
-  let outputDecimals: Int
-
   var expiry: Date { Date(timeIntervalSince1970: terms.expiresAt) }
   var signingPayload: SigningPayload { SigningPayload(transaction: transaction, terms: terms) }
-
-  func matches(quote: SwapQuote, account: WalletAccount) -> Bool {
-    guard terms.wallet == account.address, account.family == .solana,
-      terms.inputMint == quote.inputMint, terms.outputMint == quote.outputMint,
-      terms.inAmount == quote.inAmount, terms.slippageBps == quote.slippageBps,
-      inputDecimals == quote.inputDecimals, outputDecimals == quote.outputDecimals,
-      let amount = UInt64(terms.inAmount), amount > 0,
-      let balance = UInt64(inputBalance), let feeBalance = UInt64(feeBalance),
-      UInt64(wrappedSolReturned) != nil,
-      let minimum = UInt64(terms.minimumOut), minimum > 0,
-      let estimated = UInt64(outAmount), estimated >= minimum,
-      let cost = UInt64(terms.maxNetworkCost), (1...50_000_000).contains(cost),
-      (0...100).contains(feeBps), !requestId.isEmpty, lastValidBlockHeight > 0,
-      expiry > .now, expiry.timeIntervalSinceNow <= 60, !transaction.isEmpty
-    else { return false }
-    return balance >= amount && feeBalance >= cost
-      && (terms.inputMint != "So11111111111111111111111111111111111111112" || balance - amount >= cost)
-  }
 
   static func units(_ value: String, decimals: Int) -> String {
     guard let amount = UInt64(value), (0...255).contains(decimals) else { return "—" }
@@ -87,11 +63,7 @@ struct JupiterSwapClient {
       inAmount: quote.inAmount, slippageBps: quote.slippageBps)
     let data = try await LocalBackendClient.post(
       "api/swap/jupiter/prepare", body: JSONEncoder().encode(input))
-    let plan = try JSONDecoder().decode(JupiterSwapPlan.self, from: data)
-    guard plan.matches(quote: quote, account: account) else {
-      throw WalletFailure("The swap terms or funding balance don’t match. Refresh the review.")
-    }
-    return plan
+    return try JSONDecoder().decode(JupiterSwapPlan.self, from: data)
   }
 
   func submit(_ signed: WalletSignedTransfer, for plan: JupiterSwapPlan) async throws -> WalletTradeStatus {

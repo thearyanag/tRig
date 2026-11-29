@@ -51,11 +51,12 @@ impl Config {
         match p {
             Provider::Jupiter => self.jupiter.as_deref(),
             Provider::Relay => self.relay.as_deref(),
+            Provider::Lifi => None,
             Provider::Flash => self.flash.as_deref(),
         }
     }
     pub fn ready(&self, p: Provider) -> bool {
-        p == Provider::Jupiter || self.key(p).is_some()
+        matches!(p, Provider::Jupiter | Provider::Lifi) || self.key(p).is_some()
     }
     pub fn flash_solana_group(&self) -> Option<&str> {
         self.flash_solana_group

@@ -61,6 +61,7 @@ extension WalletTradeStatus {
     case .confirmed: TerminalStyle.buy
     case .failed: TerminalStyle.sell
     case .expired: .secondary
+    case .partial, .refunded: .orange
     }
   }
 }
