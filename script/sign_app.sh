@@ -54,9 +54,12 @@ if [[ -f "$NODE" ]]; then
   <key>com.apple.security.cs.allow-jit</key><true/>
 </dict></plist>
 PLIST
-  while IFS= read -r -d '' ADDON; do
-    codesign "${FLAGS[@]}" "$ADDON"
-  done < <(find "$APP/Contents/Resources/ResearchHost/node_modules" -type f -name '*.node' -print0)
+  # npm dependencies can contain native modules and standalone executables.
+  find "$APP/Contents/Resources/ResearchHost/node_modules" -type f \
+    -exec /usr/bin/file -0 -0 {} + > "$WORK/research-file-types"
+  while IFS= read -r -d '' BINARY && IFS= read -r -d '' DESCRIPTION; do
+    if [[ "$DESCRIPTION" == *Mach-O* ]]; then codesign "${FLAGS[@]}" "$BINARY"; fi
+  done < "$WORK/research-file-types"
   codesign "${FLAGS[@]}" --entitlements "$WORK/node.plist" "$NODE"
 fi
 codesign "${FLAGS[@]}" --entitlements "$WORK/widget.plist" "$WIDGET"

@@ -37,3 +37,9 @@ npm ci --prefix "$HOST" --omit=dev --ignore-scripts --no-audit --no-fund --prefe
 # The ACP adapter uses CODEX_PATH, which points to the user's installed CLI.
 # Keep the adapter's JavaScript dependencies and omit its unused CLI binary.
 rm -rf -- "$HOST/node_modules/@openai/codex-darwin-$ARCH"
+
+# Some npm packages ship prebuilds for every platform in one tarball.
+while IFS= read -r -d '' PREBUILDS; do
+  find "$PREBUILDS" -mindepth 1 -maxdepth 1 -type d \
+    ! -name "darwin-$ARCH" ! -name 'darwin-universal' -exec rm -rf -- {} +
+done < <(find "$HOST/node_modules" -type d -name prebuilds -prune -print0)
