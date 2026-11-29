@@ -36,6 +36,10 @@ const searchPaths = Array.from(new Set([
   ...(process.env.PATH ?? '').split(':').filter(isAbsolute), '/usr/bin', '/bin',
 ]));
 const childEnv = { PATH: searchPaths.join(':'), INITIAL_AGENT_MODE: 'read-only', MODEL_PROVIDER: 'openai' };
+// The adapter otherwise launches the npm copy of Codex. Use the same CLI for
+// research turns and login detection.
+const codexPath = executable('codex');
+if (codexPath) childEnv.CODEX_PATH = codexPath;
 const configEnv = ['CODEX_HOME', 'GEMINI_HOME'];
 const execEnv = { HOME: homedir(), PATH: childEnv.PATH };
 for (const name of configEnv) if (process.env[name]) execEnv[name] = process.env[name];

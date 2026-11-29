@@ -14,6 +14,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut quote_config = None;
     let mut parent = None;
     let mut endpoint_file = None;
+    let mut research_host = None;
+    let mut research_node = None;
     let mut port = 0;
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -22,6 +24,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--assets" => assets = args.next().map(PathBuf::from),
             "--endpoint-file" => {
                 endpoint_file = Some(PathBuf::from(args.next().ok_or("Missing endpoint path")?))
+            }
+            "--research-host" => {
+                research_host = Some(PathBuf::from(
+                    args.next().ok_or("Missing research host path")?,
+                ))
+            }
+            "--research-node" => {
+                research_node = Some(PathBuf::from(args.next().ok_or("Missing Node path")?))
             }
             "--parent-pid" => {
                 parent = Some(args.next().ok_or("Missing parent PID")?.parse::<i32>()?)
@@ -35,17 +45,33 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Chart resources are missing".into());
     }
     let database = database.ok_or("--database is required")?;
+    if research_host.is_some() != research_node.is_some() {
+        return Err("The bundled research host and Node paths must be supplied together".into());
+    }
     let config = trading_data_service::execution::config::Config::load(quote_config.as_deref())?;
     let app = trading_data_service::router(assets, &database, config)?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     let bound_port = listener.local_addr()?.port();
-    let app = if let Some(path) = endpoint_file {
-        let token = publish_endpoint(&path, bound_port)?;
+    let app = if endpoint_file.is_some() || research_host.is_some() {
+        let token = endpoint_token()?;
         let support = database
             .parent()
             .ok_or("Database has no support directory")?;
         let data_url = format!("http://127.0.0.1:{bound_port}/{token}/");
-        let app = app.merge(trading_data_service::research::router(support, data_url));
+        let host = research_host.unwrap_or_else(|| support.join("DataService/ResearchHost"));
+        let app = app.merge(trading_data_service::research::router(
+            host,
+            research_node,
+            support,
+            data_url,
+        ));
+        let ready = serde_json::json!({"port":bound_port, "pid":std::process::id(), "token":token});
+        if let Some(path) = endpoint_file {
+            publish_endpoint(&path, &ready, &token)?;
+        } else {
+            println!("{ready}");
+            io::stdout().flush()?;
+        }
         axum::Router::new().nest(&format!("/{token}"), app)
     } else {
         println!("{}", serde_json::json!({"port":bound_port}));
@@ -58,28 +84,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn publish_endpoint(path: &Path, port: u16) -> io::Result<String> {
+fn endpoint_token() -> io::Result<String> {
     let mut random = [0u8; 16];
     File::open("/dev/urandom")?.read_exact(&mut random)?;
-    let token: String = random
+    Ok(random
         .into_iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect();
+        .collect())
+}
+
+fn publish_endpoint(path: &Path, ready: &serde_json::Value, token: &str) -> io::Result<()> {
     let pid = std::process::id();
-    let ready = serde_json::json!({"port":port, "pid":pid, "token":token});
     let staging = path.with_file_name(format!(".endpoint-{pid}-{token}"));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
         .open(&staging)?;
-    let result = serde_json::to_writer(&mut file, &ready)
+    let result = serde_json::to_writer(&mut file, ready)
         .map_err(io::Error::from)
         .and_then(|_| fs::rename(&staging, path));
     if result.is_err() {
         let _ = fs::remove_file(staging);
     }
-    result.map(|_| token)
+    result
 }
 
 async fn shutdown(parent: Option<i32>) {

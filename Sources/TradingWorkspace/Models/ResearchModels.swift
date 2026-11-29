@@ -26,7 +26,8 @@ enum ResearchProvider: String, Codable, CaseIterable, Identifiable {
     }
   }
   static var enabledInBuild: Bool {
-    Bundle.main.object(forInfoDictionaryKey: "TRIGUseDataLaunchAgent") as? Bool == true
+    Bundle.main.object(forInfoDictionaryKey: "TRIGEnableResearch") as? Bool == true
+      || Bundle.main.object(forInfoDictionaryKey: "TRIGUseDataLaunchAgent") as? Bool == true
   }
 }
 

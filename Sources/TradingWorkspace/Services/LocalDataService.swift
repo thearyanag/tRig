@@ -94,6 +94,11 @@ final class LocalDataService: LocalDataServiceConnection {
       "--quote-config", directory.appendingPathComponent("quotes.env").path,
       "--parent-pid", String(ProcessInfo.processInfo.processIdentifier),
     ]
+    if ResearchProvider.enabledInBuild {
+      let host = resources.appendingPathComponent("ResearchHost")
+      let node = binary.deletingLastPathComponent().appendingPathComponent("node")
+      child.arguments?.append(contentsOf: ["--research-host", host.path, "--research-node", node.path])
+    }
     return child
   }
 
@@ -164,10 +169,20 @@ final class LocalDataService: LocalDataServiceConnection {
     guard let newline = buffer.firstIndex(of: 10) else { return }
     let line = Data(buffer.prefix(upTo: newline))
     buffer.removeAll()
-    struct Ready: Decodable { let port: Int }
+    struct Ready: Decodable {
+      let port: UInt16
+      let token: String?
+
+      var baseURL: URL? {
+        guard port != 0 else { return nil }
+        if let token {
+          return LocalServiceEndpoint.url(port: port, token: token)
+        }
+        return URL(string: "http://127.0.0.1:\(port)/")
+      }
+    }
     guard let ready = try? JSONDecoder().decode(Ready.self, from: line),
-      (1...65535).contains(ready.port),
-      let url = URL(string: "http://127.0.0.1:\(ready.port)/")
+      let url = ready.baseURL
     else {
       fail("The local data service returned an invalid startup response.")
       return

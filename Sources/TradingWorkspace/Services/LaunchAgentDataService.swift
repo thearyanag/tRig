@@ -1,6 +1,15 @@
 import Foundation
 import Observation
 
+enum LocalServiceEndpoint {
+  static func url(port: UInt16, token: String) -> URL? {
+    guard port != 0, token.utf8.count == 32,
+      token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+    else { return nil }
+    return URL(string: "http://127.0.0.1:\(port)/\(token)/")
+  }
+}
+
 /// Discovers the development service without managing the launchd job from Swift.
 @MainActor @Observable
 final class LaunchAgentDataService: LocalDataServiceConnection {
@@ -13,10 +22,8 @@ final class LaunchAgentDataService: LocalDataServiceConnection {
     let token: String
 
     var baseURL: URL? {
-      guard port != 0, pid > 0, token.utf8.count == 32,
-        token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
-      else { return nil }
-      return URL(string: "http://127.0.0.1:\(port)/\(token)/")
+      guard pid > 0 else { return nil }
+      return LocalServiceEndpoint.url(port: port, token: token)
     }
   }
 

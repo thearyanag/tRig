@@ -37,6 +37,20 @@ The image targets macOS 14 or later. The local arm64 build is for Apple silicon.
 Provider configuration, account sessions, and local databases stay outside the
 bundle in Application Support.
 
+## AI Research
+
+The DMG includes a signed Node runtime, the research host, and ACPX. In
+**Settings → AI Providers**, check a provider CLI already installed and signed
+in on that Mac. Select it in the Research bar in Markets. tRig finds the CLI
+and uses its existing login. The conversation is saved in Application Support
+and restored when the app reopens.
+
+For release QA, copy tRig from the mounted DMG into a clean macOS account
+with a signed-in provider CLI. Check provider detection, ask about the open
+market using `get_market_overview`, and reopen the app to verify the saved
+conversation. Use an account without a tRig development service or a separate
+Node installation to verify that the app starts the bundled runtime.
+
 ## Portfolio Pulse
 
 Open **Edit Widgets** on the desktop or in Notification Center and add the

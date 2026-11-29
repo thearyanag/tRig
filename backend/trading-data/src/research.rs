@@ -22,12 +22,13 @@ use tokio::{
 
 use crate::ApiError;
 
-pub fn router(support: &Path, data_url: String) -> Router {
+pub fn router(host: PathBuf, node: Option<PathBuf>, support: &Path, data_url: String) -> Router {
     Router::new()
         .route("/api/research/{action}", post(forward))
         .layer(DefaultBodyLimit::max(48 * 1024))
         .with_state(Arc::new(ResearchService {
-            host: support.join("DataService/ResearchHost"),
+            host,
+            node,
             state: support.join("Research"),
             data_url,
             running: Mutex::new(None),
@@ -36,6 +37,7 @@ pub fn router(support: &Path, data_url: String) -> Router {
 
 struct ResearchService {
     host: PathBuf,
+    node: Option<PathBuf>,
     state: PathBuf,
     data_url: String,
     running: Mutex<Option<Running>>,
@@ -80,9 +82,14 @@ impl ResearchService {
             }
         }
         *running = None;
-        let node =
-            std::fs::read_to_string(self.host.join("node-path")).map_err(|_| unavailable())?;
-        let node = Path::new(node.trim());
+        let node = match &self.node {
+            Some(path) => path.clone(),
+            None => {
+                let path = std::fs::read_to_string(self.host.join("node-path"))
+                    .map_err(|_| unavailable())?;
+                PathBuf::from(path.trim())
+            }
+        };
         if !node.is_absolute() {
             return Err(unavailable());
         }

@@ -5,8 +5,8 @@ MODE="${1:-run}"
 APP_NAME="TradingWorkspace"
 BUNDLE_ID="com.aryan.TradingWorkspace"
 MIN_SYSTEM_VERSION="14.0"
-APP_VERSION="0.1.1"
-BUILD_NUMBER="2"
+APP_VERSION="0.1.2"
+BUILD_NUMBER="3"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
 BUILD_CONFIGURATION=debug
@@ -110,6 +110,7 @@ if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
   install -m 755 "$ROOT_DIR/backend/trading-data/target/release/trading-data-service" \
     "$APP_BUNDLE/Contents/Helpers/trading-data-service"
   rsync -a --delete "$ROOT_DIR/.build/chart-host/" "$APP_BUNDLE/Contents/Resources/Chart/"
+  bash "$ROOT_DIR/script/bundle_research.sh" "$APP_BUNDLE" "$RELEASE_WORK"
 else
   rm -f -- "$APP_BUNDLE/Contents/Helpers/trading-data-service"
 fi
@@ -178,7 +179,9 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-if [[ "$BUILD_CONFIGURATION" == "debug" ]]; then
+if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
+  plutil -insert TRIGEnableResearch -bool YES "$APP_BUNDLE/Contents/Info.plist"
+else
   plutil -insert TRIGUseDataLaunchAgent -bool YES "$APP_BUNDLE/Contents/Info.plist"
   if [[ -n "${TRIG_WIDGET_SIGN_IDENTITY:-}" ]]; then
     "$ROOT_DIR/script/sign_app.sh" "$APP_BUNDLE" "$TRIG_WIDGET_SIGN_IDENTITY" --timestamp=none

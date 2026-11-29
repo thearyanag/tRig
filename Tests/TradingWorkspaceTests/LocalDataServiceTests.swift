@@ -52,9 +52,9 @@ private final class SidecarFixture {
   cancelled.cancel()
   await #expect(throws: CancellationError.self) { try await cancelled.value }
   #expect(service.baseURL == nil)
-  try fixture.send(#"{"port":12345}"#)
+  try fixture.send(#"{"port":12345,"token":"0123456789abcdef0123456789abcdef"}"#)
 
-  let endpoint = try #require(URL(string: "http://127.0.0.1:12345/"))
+  let endpoint = try #require(URL(string: "http://127.0.0.1:12345/0123456789abcdef0123456789abcdef/"))
   #expect(try await first.value == endpoint)
   #expect(try await second.value == endpoint)
   #expect(try await service.readyURL() == endpoint)
@@ -67,7 +67,7 @@ private final class SidecarFixture {
   defer { service.stop() }
   let pending = Task { try await service.readyURL() }
   try await fixture.awaitLaunch()
-  try fixture.send(#"{"port":0}"#)
+  try fixture.send(#"{"port":12345,"token":"invalid"}"#)
   if case .failure(let error) = await pending.result {
     #expect(error.localizedDescription.contains("invalid startup response"))
   } else {

@@ -45,6 +45,20 @@ done
 
 if [[ -f "$TDLIB" ]]; then codesign "${FLAGS[@]}" "$TDLIB"; fi
 if [[ -f "$WALLET_SIGNER" ]]; then codesign "${FLAGS[@]}" "$WALLET_SIGNER"; fi
+NODE="$APP/Contents/Helpers/node"
+if [[ -f "$NODE" ]]; then
+  cat > "$WORK/node.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>com.apple.security.cs.allow-jit</key><true/>
+</dict></plist>
+PLIST
+  while IFS= read -r -d '' ADDON; do
+    codesign "${FLAGS[@]}" "$ADDON"
+  done < <(find "$APP/Contents/Resources/ResearchHost/node_modules" -type f -name '*.node' -print0)
+  codesign "${FLAGS[@]}" --entitlements "$WORK/node.plist" "$NODE"
+fi
 codesign "${FLAGS[@]}" --entitlements "$WORK/widget.plist" "$WIDGET"
 codesign "${FLAGS[@]}" --entitlements "$WORK/host.plist" "$APP"
 codesign --verify --deep --strict "$APP"
