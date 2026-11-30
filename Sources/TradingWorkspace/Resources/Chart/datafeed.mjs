@@ -1,5 +1,7 @@
 export const resolutions = ['1', '5', '15', '60', '240', '720', '1D'];
 const seconds = { '1': 60, '5': 300, '15': 900, '60': 3600, '240': 14400, '720': 43200, '1D': 86400 };
+const retryableStatus = new Set([408, 429, 500, 502, 503, 504]);
+const historyRetryDelay = 2000;
 
 /** Vela provider over tRig's account-free, loopback market-data service. */
 export function createMarketFeed({ asset, report, currentResolution, fetcher = fetch,
@@ -27,15 +29,20 @@ export function createMarketFeed({ asset, report, currentResolution, fetcher = f
     if (before !== undefined) params.set('before', String(before));
     try {
       const response = await fetcher(`./api/chart/bars?${params}`, { signal: controller.signal, cache: 'no-store' });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        throw Object.assign(new Error(payload?.error || `Chart request failed (${response.status})`), {
+          status: response.status,
+        });
+      }
       const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || `Chart request failed (${response.status})`);
-      if (payload.mint !== asset.mint || payload.pool !== asset.pool || (payload.chain ?? 'solana') !== asset.chain) {
+      if (!payload || payload.mint !== asset.mint || payload.pool !== asset.pool || (payload.chain ?? 'solana') !== asset.chain) {
         throw new Error('Chart asset identity mismatch');
       }
       if (!Array.isArray(payload.bars) || !Number.isFinite(payload.fetched_at)) throw new Error('Invalid candle response');
       let lastTime = -Infinity;
       for (const bar of payload.bars) {
-        if (!['time','open','high','low','close','volume'].every(key => Number.isFinite(bar[key])) || bar.time <= lastTime
+        if (!bar || !['time','open','high','low','close','volume'].every(key => Number.isFinite(bar[key])) || bar.time <= lastTime
           || bar.time <= 0 || bar.low < 0 || bar.low > Math.min(bar.open, bar.close) || bar.high < Math.max(bar.open, bar.close) || bar.volume < 0) {
           throw new Error('Invalid candle sequence');
         }
@@ -43,6 +50,18 @@ export function createMarketFeed({ asset, report, currentResolution, fetcher = f
       }
       return payload;
     } finally { clearTimeout(timeout); controllers.delete(controller); }
+  }
+  async function requestHistory(resolution, limit, before) {
+    try {
+      return await request(resolution, limit, before);
+    } catch (error) {
+      const temporary = error.name === 'AbortError' || error.name === 'TypeError' || retryableStatus.has(error.status);
+      if (!temporary || before !== undefined || historyTimes.has(resolution) || !relevant(resolution)) throw error;
+      report('loading', 'Retrying candles…');
+      await new Promise(resolve => setTimeout(resolve, historyRetryDelay));
+      if (!relevant(resolution)) throw error;
+      return request(resolution, limit, before);
+    }
   }
   function quote(payload, resolution) {
     const latest = payload.bars.at(-1);
@@ -68,7 +87,7 @@ export function createMarketFeed({ asset, report, currentResolution, fetcher = f
       const limit = latest && resolution === '1D' ? 300 : Math.min(1000, Math.max(1, range.limit || 300));
       if (latest && relevant(resolution)) report('loading', 'Loading candles…');
       try {
-        const payload = await request(resolution, limit, before);
+        const payload = await requestHistory(resolution, limit, before);
         if (disposed) return [];
         const bars = payload.bars.filter(bar => (range.to === undefined || bar.time <= range.to)
           && (range.from === undefined || bar.time >= range.from));

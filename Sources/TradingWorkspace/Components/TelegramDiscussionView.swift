@@ -107,8 +107,17 @@ struct TelegramDiscussionView: View {
     VStack(alignment: .leading, spacing: 10) {
       Text("See what your Telegram chats are saying about \(asset.symbol).")
         .font(AppTypography.callout).foregroundStyle(.secondary)
-      Button("Connect Telegram") { openSettings(.connections) }
-        .buttonStyle(TerminalControlStyle()).controlSize(.small)
+      Button {
+        openSettings(.connections)
+      } label: {
+        Label("Connect Telegram…", systemImage: "paperplane")
+          .font(AppTypography.calloutMedium)
+          .padding(.horizontal, 12)
+          .frame(maxWidth: .infinity, minHeight: 44)
+      }
+      .buttonStyle(TerminalControlStyle.primary)
+      .help("Open Connections settings to connect Telegram")
+      .accessibilityHint("Opens Connections settings to connect your Telegram account")
     }
     .padding(.vertical, 4)
   }

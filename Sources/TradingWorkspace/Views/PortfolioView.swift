@@ -3,9 +3,12 @@ import SwiftUI
 struct PortfolioView: View {
   let store: PortfolioStore
   @Environment(WalletStore.self) private var wallet
+  @Environment(ConnectionStore.self) private var connections
+  @Environment(\.openWorkspaceSettings) private var openSettings
   @SceneStorage("portfolio.scope") private var scopeRaw = PortfolioScope.all.rawValue
   @SceneStorage("portfolio.period") private var periodRaw = PortfolioPeriod.day.rawValue
   @State private var showNotices = false
+  @State private var showWalletSetup = false
   private var scope: PortfolioScope { PortfolioScope(rawValue: scopeRaw) ?? .all }
   private var period: PortfolioPeriod { PortfolioPeriod(rawValue: periodRaw) ?? .day }
   private var snapshot: PortfolioSnapshot? { store.snapshot(for: scope) }
@@ -17,6 +20,13 @@ struct PortfolioView: View {
   private var includesWallet: Bool { scope == .wallet || (scope == .all && store.walletCount > 0) }
   private var refreshing: Bool {
     (scope != .wallet && store.isRefreshing) || (includesWallet && store.isWalletRefreshing)
+  }
+  // Do not mistake restoration, a failed read, or a newly connected account for onboarding.
+  private var needsSetup: Bool {
+    scope == .all && !connected && wallet.wallets.isEmpty
+      && connections.pump.profile == nil && connections.fomo.profile == nil
+      && !store.isRestoringConnections && !refreshing
+      && store.error == nil && wallet.loadError == nil
   }
   private var currentPeriod: Bool { snapshot?.period == period }
   let showSidebar: Bool
@@ -35,24 +45,38 @@ struct PortfolioView: View {
       VStack(spacing: 0) {
         header
         Divider()
-        PortfolioSummaryView(snapshot: snapshot, period: period, isCurrentPeriod: currentPeriod)
-        Divider()
-        PortfolioHistoryView(
-          snapshot: snapshot,
-          period: Binding(get: { period }, set: { periodRaw = $0.rawValue }),
-          loading: scope != .wallet && store.isRefreshing,
-          currentPeriod: currentPeriod,
-          connectedAccountsOnly: scope == .all && store.walletCount > 0 && !(snapshot?.history.isEmpty ?? true))
-        Divider()
-        PortfolioHoldingsView(
-          snapshot: snapshot, loading: refreshing, connected: connected, walletScope: scope == .wallet,
-          open: openHolding
-        )
-        .frame(maxHeight: .infinity)
+        if needsSetup {
+          PortfolioSetupView(
+            connectAccount: { openSettings(.connections) },
+            addWallet: { showWalletSetup = true })
+        } else {
+          PortfolioSummaryView(snapshot: snapshot, period: period, isCurrentPeriod: currentPeriod)
+          Divider()
+          PortfolioHistoryView(
+            snapshot: snapshot,
+            period: Binding(get: { period }, set: { periodRaw = $0.rawValue }),
+            loading: scope != .wallet && store.isRefreshing,
+            currentPeriod: currentPeriod,
+            connectedAccountsOnly: scope == .all && store.walletCount > 0 && !(snapshot?.history.isEmpty ?? true))
+          Divider()
+          PortfolioHoldingsView(
+            snapshot: snapshot, loading: refreshing, connected: connected, walletScope: scope == .wallet,
+            open: openHolding
+          )
+          .frame(maxHeight: .infinity)
+        }
       }
       .frame(minWidth: 760, maxWidth: .infinity, maxHeight: .infinity)
     }
     .background(TerminalStyle.canvas)
+    .sheet(isPresented: $showWalletSetup) {
+      WalletSetupView(
+        onComplete: { _ in showWalletSetup = false },
+        onCancel: { showWalletSetup = false })
+        .id(wallet.lockID)
+        .interactiveDismissDisabled(wallet.savingWallet)
+        .preferredColorScheme(.dark)
+    }
     .onAppear { store.selectPeriod(period) }
     .onChange(of: period) { _, value in store.selectPeriod(value) }
   }
@@ -60,24 +84,26 @@ struct PortfolioView: View {
     HStack(spacing: 16) {
       Text("Portfolio").font(AppTypography.font(size: 22, weight: .semibold))
       Text(subtitle).font(AppTypography.font(size: 14)).foregroundStyle(.secondary).lineLimit(1)
-      Button {
-        if scope != .wallet { store.refresh() }
-        if includesWallet { wallet.refreshBalances() }
-      } label: {
-        if refreshing {
-          ProgressView().controlSize(.mini).frame(width: 32, height: 28)
-        } else {
-          Image(systemName: "arrow.clockwise").frame(width: 32, height: 28)
+      if !needsSetup {
+        Button {
+          if scope != .wallet { store.refresh() }
+          if includesWallet { wallet.refreshBalances() }
+        } label: {
+          if refreshing {
+            ProgressView().controlSize(.mini).frame(width: 32, height: 28)
+          } else {
+            Image(systemName: "arrow.clockwise").frame(width: 32, height: 28)
+          }
         }
-      }
-      .buttonStyle(TerminalControlStyle(fill: .clear)).disabled(refreshing)
-      .help("Refresh portfolio").accessibilityLabel("Refresh portfolio")
-      TimelineView(.periodic(from: .now, by: 1)) { context in
-        if let timestamp = snapshot?.asOf {
-          Text(age(timestamp, at: context.date)).font(AppTypography.font(size: 12)).foregroundStyle(
-            .secondary
-          )
-          .lineLimit(1)
+        .buttonStyle(TerminalControlStyle(fill: .clear)).disabled(refreshing)
+        .help("Refresh portfolio").accessibilityLabel("Refresh portfolio")
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+          if let timestamp = snapshot?.asOf {
+            Text(age(timestamp, at: context.date)).font(AppTypography.font(size: 12)).foregroundStyle(
+              .secondary
+            )
+            .lineLimit(1)
+          }
         }
       }
       Spacer(minLength: 4)
@@ -110,6 +136,7 @@ struct PortfolioView: View {
     .padding(.horizontal, 24).frame(height: 64)
   }
   private var subtitle: String {
+    if needsSetup { return scope.name }
     if scope != .all { return scope.name }
     let count = store.connectedCount
     if let snapshot, snapshot.sourceCount > 0, snapshot.sourceCount < count {

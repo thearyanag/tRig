@@ -33,7 +33,7 @@ struct ChartPanelView: View {
         if status.phase == "loading", backend.error == nil { ProgressView().controlSize(.mini) }
         Text(
           backend.error
-            ?? (["error", "empty"].contains(status.phase)
+            ?? (["loading", "error", "empty"].contains(status.phase)
               ? status.message : "\(asset.symbol)")
         )
         .lineLimit(2)

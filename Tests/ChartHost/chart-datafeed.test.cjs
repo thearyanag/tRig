@@ -40,10 +40,47 @@ test('Vela millisecond range is inclusive and converted to backend seconds', asy
   assert.equal(new URL(h.requests[0].url,'http://local').searchParams.get('before'),'3');
   assert.deepEqual(await h.provider.getBars(asset.mint,'1',{to:999}),[]);
 });
-test('provider errors do not masquerade as empty history', async () => {
-  const h=await host([{ok:false,status:429,error:'Retry in one minute'}]);
-  await assert.rejects(h.provider.getBars(asset.mint,'1',{}),/Retry in one minute/);
+test('the first history timeout retries the same candle request', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const timeOut = ({ signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const h = await host([timeOut, payload([now - 60000, now])]);
+  const result = h.provider.getBars(asset.mint, '1', {});
+  t.mock.timers.tick(90000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.messages.at(-1).message, 'Retrying candles…');
+  t.mock.timers.tick(2000);
+  assert.equal((await result).length, 2);
+  assert.equal(h.requests[0].url, h.requests[1].url);
+  assert.deepEqual(h.messages.map(m => m.phase), ['loading', 'loading', 'ready']);
+  h.dispose();
+});
+test('the first history retry stops after a second provider error', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = await host([
+    { ok: false, status: 503, error: 'Temporarily unavailable' },
+    { ok: false, status: 429, error: 'Retry in one minute' },
+  ]);
+  const result = assert.rejects(h.provider.getBars(asset.mint, '1', {}), /Retry in one minute/);
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(2000);
+  await result;
+  assert.equal(h.requests.length, 2);
   assert.equal(h.messages.at(-1).phase,'error');
+  h.dispose();
+});
+test('closing the chart during the retry delay prevents another request', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = await host([{ ok: false, status: 502, error: 'Temporarily unavailable' }]);
+  const result = assert.rejects(h.provider.getBars(asset.mint, '1', {}), /Temporarily unavailable/);
+  await new Promise(resolve => setImmediate(resolve));
+  h.dispose();
+  t.mock.timers.tick(2000);
+  await result;
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.messages.at(-1).phase, 'loading');
 });
 test('hidden, inactive and unsubscribed charts stop polling; resume catches up', async () => {
   const h=await host([payload([now])]);
