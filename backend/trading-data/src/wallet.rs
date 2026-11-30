@@ -6,7 +6,7 @@ use crate::{
 use axum::{extract::Query, http::StatusCode, Json};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use bigdecimal::num_bigint::BigUint;
-use reqwest::{Client, Url};
+use reqwest::{header::RETRY_AFTER, Client, Response, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha3::{Digest, Keccak256};
@@ -86,7 +86,32 @@ fn public_ip(address: IpAddr) -> bool {
 pub(crate) struct Rpc {
     endpoint: Url,
     client: Client,
+    retry_transfer_reads: bool,
 }
+
+fn retry_delay(response: &std::result::Result<Response, reqwest::Error>) -> Option<Duration> {
+    const BACKOFF: Duration = Duration::from_millis(250);
+
+    match response {
+        Err(error) if error.is_timeout() || error.is_connect() || error.is_request() => {
+            Some(BACKOFF)
+        }
+        Ok(response)
+            if matches!(
+                response.status().as_u16(),
+                408 | 429 | 500 | 502 | 503 | 504
+            ) =>
+        {
+            let Some(after) = response.headers().get(RETRY_AFTER) else {
+                return Some(BACKOFF);
+            };
+            let seconds = after.to_str().ok()?.trim().parse::<u64>().ok()?;
+            (seconds <= 2).then(|| Duration::from_secs(seconds).max(BACKOFF))
+        }
+        _ => None,
+    }
+}
+
 impl Rpc {
     pub(crate) async fn for_chain(chain: &Chain) -> Result<Self> {
         let endpoint = chain
@@ -124,18 +149,44 @@ impl Rpc {
             .resolve_to_addrs(host, &addresses)
             .build()
             .map_err(|_| unavailable("Couldn’t connect to the wallet network."))?;
-        Ok(Self { endpoint, client })
+        Ok(Self {
+            endpoint,
+            client,
+            retry_transfer_reads: false,
+        })
     }
 
     pub(crate) async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let request = json!({"jsonrpc":"2.0","id":1,"method":method,"params":params});
-        let mut response = self
-            .client
-            .post(self.endpoint.clone())
-            .json(&request)
+        let can_retry = self.retry_transfer_reads
+            && matches!(
+                method,
+                "eth_chainId"
+                    | "eth_call"
+                    | "eth_getBalance"
+                    | "eth_getTransactionCount"
+                    | "eth_gasPrice"
+                    | "eth_estimateGas"
+            );
+        let send = || {
+            let request = self.client.post(self.endpoint.clone()).json(&request);
+            // Keep both attempts within roughly the existing per-call timeout.
+            if can_retry {
+                request.timeout(Duration::from_secs(6))
+            } else {
+                request
+            }
             .send()
-            .await
-            .and_then(|response| response.error_for_status())
+        };
+        let mut response = send().await;
+        if can_retry {
+            if let Some(delay) = retry_delay(&response) {
+                tokio::time::sleep(delay).await;
+                response = send().await;
+            }
+        }
+        let mut response = response
+            .and_then(Response::error_for_status)
             .map_err(|_| unavailable("The wallet network didn’t respond. Try again."))?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response
@@ -705,8 +756,9 @@ pub async fn prepare(Json(intent): Json<Intent>) -> Result<Json<TransferPlan>> {
         .as_ref()
         .and_then(|token| token.decimals)
         .ok_or_else(|| unavailable("This network’s native token information is unavailable."))?;
-    let rpc = Rpc::for_chain(&chain).await?;
+    let mut rpc = Rpc::for_chain(&chain).await?;
     if chain.vm == "evm" {
+        rpc.retry_transfer_reads = true;
         prepare_evm(&rpc, &chain, intent, decimals).await.map(Json)
     } else {
         prepare_solana(&rpc, &chain, intent, decimals)
@@ -877,6 +929,100 @@ pub async fn status(Query(input): Query<StatusRequest>) -> Result<Json<Value>> {
 #[cfg(test)]
 mod transfer_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn transfer_rpc_retries_only_transient_reads_once() {
+        use axum::{http::HeaderMap, routing::post, Router};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        for (method, first, retry_after, second, expected_attempts, succeeds) in [
+            (
+                "eth_estimateGas",
+                StatusCode::TOO_MANY_REQUESTS,
+                Some("0"),
+                StatusCode::OK,
+                2,
+                true,
+            ),
+            (
+                "eth_getBalance",
+                StatusCode::SERVICE_UNAVAILABLE,
+                None,
+                StatusCode::SERVICE_UNAVAILABLE,
+                2,
+                false,
+            ),
+            (
+                "eth_call",
+                StatusCode::UNAUTHORIZED,
+                None,
+                StatusCode::OK,
+                1,
+                false,
+            ),
+            (
+                "eth_chainId",
+                StatusCode::TOO_MANY_REQUESTS,
+                Some("30"),
+                StatusCode::OK,
+                1,
+                false,
+            ),
+            (
+                "eth_sendRawTransaction",
+                StatusCode::BAD_GATEWAY,
+                None,
+                StatusCode::OK,
+                1,
+                false,
+            ),
+        ] {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let count = attempts.clone();
+            let app = Router::new().route(
+                "/",
+                post(move || {
+                    let count = count.clone();
+                    async move {
+                        let status = if count.fetch_add(1, Ordering::Relaxed) == 0 {
+                            first
+                        } else {
+                            second
+                        };
+                        let mut headers = HeaderMap::new();
+                        if let Some(value) = retry_after {
+                            headers.insert(RETRY_AFTER, value.parse().unwrap());
+                        }
+                        (
+                            status,
+                            headers,
+                            Json(json!({"jsonrpc":"2.0","id":1,"result":"0x5208"})),
+                        )
+                    }
+                }),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint =
+                Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let rpc = Rpc {
+                endpoint,
+                client: Client::builder().no_proxy().build().unwrap(),
+                retry_transfer_reads: true,
+            };
+            let result = rpc.call(method, json!([])).await;
+            server.abort();
+            assert_eq!(result.is_ok(), succeeds, "{method} after {first}");
+            assert_eq!(
+                attempts.load(Ordering::Relaxed),
+                expected_attempts,
+                "{method} after {first}"
+            );
+        }
+    }
 
     #[test]
     fn spl_source_selection_uses_only_initialized_matching_accounts() {
