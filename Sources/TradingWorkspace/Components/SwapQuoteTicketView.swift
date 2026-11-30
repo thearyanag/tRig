@@ -11,7 +11,6 @@ struct SwapQuoteTicketView: View {
   @State private var jupiterWalletID: UUID?
   @State private var store = SwapQuoteStore()
   @State private var review: SwapQuote?
-  @State private var showRoutes = false
   @FocusState private var amountFocused: Bool
   private var input: SwapQuoteInput { SwapQuoteInput(asset: asset, draft: draft) }
   private var jupiterBalance: String? {
@@ -39,14 +38,10 @@ struct SwapQuoteTicketView: View {
           referencePrice: referencePrice ?? asset.priceUsd)
       } else {
         if asset.isSolana { marketTicket }
-        else { EVMMarketQuoteView(asset: asset, trade: $draft, openRoutes: { showRoutes = true }) }
+        else { EVMMarketQuoteView(asset: asset, trade: $draft) }
       }
     }
     .background(TerminalStyle.quotePanel)
-    .sheet(isPresented: $showRoutes) {
-      ExecutionQuoteView(
-        asset: asset, initialOrderType: .market, initialSide: draft.side, initialAmount: draft.amountText)
-    }
     .onChange(of: draft.side) { _, side in
       if limitDraft.isEnabled {
         limitDraft.setPrice("")
@@ -98,9 +93,6 @@ struct SwapQuoteTicketView: View {
             amountFocused: $amountFocused,
             selectToken: { changeSide($0 ? .sell : .buy) })
           slippage
-          Button("Cross-chain & advanced…") { showRoutes = true }
-            .buttonStyle(.plain).font(AppTypography.caption).foregroundStyle(.blue)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
           if asset.id == SwapQuoteInput.usdc {
             Text("Choose another asset to quote against USDC.")
               .font(AppTypography.callout).foregroundStyle(.secondary)

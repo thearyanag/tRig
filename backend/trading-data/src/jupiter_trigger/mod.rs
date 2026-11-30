@@ -8,6 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs::File,
     io::Read,
@@ -37,6 +38,7 @@ const ORDER_TTL: u64 = 30 * 24 * 60 * 60;
 const MAX_WALLETS: usize = 128;
 const MAX_PLANS: usize = 24;
 const MAX_BODY: usize = 2 * 1024 * 1024;
+const MAX_ERROR_BODY: usize = 8 * 1024;
 type Result<T> = std::result::Result<T, ApiError>;
 
 pub(crate) struct Service {
@@ -246,12 +248,67 @@ impl Service {
     }
 }
 
-struct ProviderFailure(StatusCode, &'static str);
+struct ProviderFailure(StatusCode, Cow<'static, str>);
 
 impl ProviderFailure {
     fn api(self) -> ApiError {
         ApiError(self.0, self.1.into())
     }
+}
+
+async fn response_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> std::result::Result<Vec<u8>, ProviderFailure> {
+    let mut payload = Vec::new();
+    while let Some(bytes) = response.chunk().await.map_err(|_| {
+        ProviderFailure(
+            StatusCode::BAD_GATEWAY,
+            "Couldn’t read the Jupiter Trigger response.".into(),
+        )
+    })? {
+        if payload.len().saturating_add(bytes.len()) > limit {
+            return Err(ProviderFailure(
+                StatusCode::BAD_GATEWAY,
+                "The Jupiter Trigger response was too large.".into(),
+            ));
+        }
+        payload.extend_from_slice(&bytes);
+    }
+    Ok(payload)
+}
+
+fn validation_message(payload: &[u8]) -> Option<String> {
+    fn text(value: &Value) -> Option<String> {
+        let value = value.as_str()?.trim();
+        if value.is_empty() || value.len() > 240 || value.contains("://")
+            || value.chars().any(char::is_control)
+            || value.split_whitespace().any(|word| word.len() > 64)
+        {
+            return None;
+        }
+        Some(value.into())
+    }
+
+    let error: Value = serde_json::from_slice(payload).ok()?;
+    let mut messages: Vec<_> = text(&error["error"]).into_iter().collect();
+    if let Some(fields) = error["details"].as_object() {
+        for (field, detail) in fields {
+            let Some(detail) = text(detail) else { continue };
+            if messages.iter().any(|message| message.contains(&detail)) {
+                continue;
+            }
+            if !field.is_empty() && field.len() <= 40
+                && field.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+            {
+                messages.push(format!("{field} — {detail}"));
+            } else {
+                messages.push(detail);
+            }
+            if messages.len() == 3 { break; }
+        }
+    }
+    (!messages.is_empty()).then(|| messages.join(" · "))
 }
 
 impl Service {
@@ -275,7 +332,7 @@ impl Service {
             let mut key = HeaderValue::from_str(api_key).map_err(|_| {
                 ProviderFailure(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    "The Jupiter API key is invalid.",
+                    "The Jupiter API key is invalid.".into(),
                 )
             })?;
             key.set_sensitive(true);
@@ -287,10 +344,10 @@ impl Service {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let mut response = request.send().await.map_err(|_| {
+        let response = request.send().await.map_err(|_| {
             ProviderFailure(
                 StatusCode::BAD_GATEWAY,
-                "Jupiter Trigger could not be reached. Check Orders before retrying a submission.",
+                "Jupiter Trigger could not be reached. Check Orders before retrying a submission.".into(),
             )
         })?;
         let status = response.status();
@@ -305,8 +362,17 @@ impl Service {
             *next = Instant::now() + Duration::from_secs(cooldown);
             return Err(ProviderFailure(
                 status,
-                "Jupiter Trigger is rate-limiting requests. Try again shortly.",
+                "Jupiter Trigger is rate-limiting requests. Try again shortly.".into(),
             ));
+        }
+        if matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY) {
+            let message = response_body(response, MAX_ERROR_BODY).await.ok()
+                .and_then(|body| validation_message(&body))
+                .map(Cow::Owned)
+                .unwrap_or(Cow::Borrowed(
+                    "Jupiter Trigger rejected this request. Check the order amount, balance, and status.",
+                ));
+            return Err(ProviderFailure(status, message));
         }
         if !status.is_success() {
             let message = match status {
@@ -316,33 +382,15 @@ impl Service {
                 StatusCode::FORBIDDEN => "Jupiter denied keyless Trigger access.",
                 StatusCode::NOT_FOUND => "Jupiter Trigger could not find this wallet vault or order.",
                 StatusCode::CONFLICT => "Jupiter Trigger already has a record for this request.",
-                StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY =>
-                    "Jupiter Trigger rejected this request. Check the order amount, balance, and status.",
                 _ => "Jupiter Trigger could not complete this request. Check Orders before retrying a submission.",
             };
-            return Err(ProviderFailure(status, message));
+            return Err(ProviderFailure(status, message.into()));
         }
-        let mut payload = Vec::new();
-        loop {
-            let next = response.chunk().await.map_err(|_| {
-                ProviderFailure(
-                    StatusCode::BAD_GATEWAY,
-                    "Couldn’t read the Jupiter Trigger response.",
-                )
-            })?;
-            let Some(bytes) = next else { break };
-            if payload.len().saturating_add(bytes.len()) > MAX_BODY {
-                return Err(ProviderFailure(
-                    StatusCode::BAD_GATEWAY,
-                    "The Jupiter Trigger response was too large.",
-                ));
-            }
-            payload.extend_from_slice(&bytes);
-        }
+        let payload = response_body(response, MAX_BODY).await?;
         serde_json::from_slice(&payload).map_err(|_| {
             ProviderFailure(
                 StatusCode::BAD_GATEWAY,
-                "Jupiter Trigger returned unexpected data.",
+                "Jupiter Trigger returned unexpected data.".into(),
             )
         })
     }
@@ -986,6 +1034,18 @@ mod tests {
     const WALLET: &str = "FVen3X669xLzsi6N2V91DoiyzHzg1uAgqiT8jZ9nS96Z";
     const VAULT: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
     const TOKEN_ACCOUNT: &str = "So11111111111111111111111111111111111111112";
+
+    #[test]
+    fn trigger_validation_errors_include_jupiters_actionable_details() {
+        let minimum = br#"{"error":"Minimum order size is $10"}"#;
+        assert_eq!(validation_message(minimum).as_deref(), Some("Minimum order size is $10"));
+
+        let invalid = br#"{"error":"Request validation failed","details":{"amount":"Deposit must be at least $10","debug":{"token":"ignore"}}}"#;
+        let message = validation_message(invalid).unwrap();
+        assert!(message.contains("Deposit must be at least $10"));
+        assert!(!message.contains("ignore"));
+        assert_eq!(validation_message(b"<html>upstream error</html>"), None);
+    }
 
     fn order() -> PrepareRequest {
         PrepareRequest {

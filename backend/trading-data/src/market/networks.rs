@@ -122,17 +122,18 @@ pub async fn list(state: &AppState) -> Result<Vec<Network>, ApiError> {
                 .find(|row| row.id == id)
                 .and_then(|row| row.gecko_id.clone())
                 .unwrap_or_else(|| entry.gecko_network.clone());
-            let conditional = flash.as_ref().is_some_and(|set| {
-                set.chains
-                    .iter()
-                    .any(|chain| chain.id == id && chain.enabled && chain.deposit_enabled)
-            });
-            let market_quotes = if id == "solana" {
-                state.execution.config.ready(Provider::Jupiter)
+            let (market_quotes, conditional_quotes) = if id == "solana" {
+                let jupiter = state.execution.config.ready(Provider::Jupiter);
+                (jupiter, jupiter)
             } else {
-                !entry.disabled && entry.deposit_enabled
+                let conditional = flash.as_ref().is_some_and(|set| {
+                    set.chains
+                        .iter()
+                        .any(|chain| chain.id == id && chain.enabled && chain.deposit_enabled)
+                });
+                (!entry.disabled && entry.deposit_enabled, conditional)
             };
-            from_registry(entry, gecko, market_quotes, conditional)
+            from_registry(entry, gecko, market_quotes, conditional_quotes)
         })
         .collect();
     rows.sort_by(|a, b| a.name.cmp(&b.name));
@@ -295,11 +296,12 @@ pub async fn find(state: &AppState, id: &str) -> Result<Network, ApiError> {
     };
     let entry = chain_registry::get(id).ok_or_else(unsupported)?;
     if id == "solana" {
+        let jupiter = state.execution.config.ready(Provider::Jupiter);
         return Ok(from_registry(
             entry,
             entry.gecko_network.clone(),
-            true,
-            state.execution.config.ready(Provider::Flash),
+            jupiter,
+            jupiter,
         ));
     }
     list(state)

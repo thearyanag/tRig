@@ -8,6 +8,7 @@ struct JupiterTriggerOrdersView: View {
   @State private var orders: [JupiterTriggerOrder] = []
   @State private var nextOffset: Int?
   @State private var requestedCancel: JupiterTriggerOrder?
+  @State private var withdrawalRequest: JupiterTriggerOrder?
   @State private var withdrawal: JupiterTriggerWithdrawal?
   @State private var preparingID: String?
   @State private var loading = false
@@ -55,22 +56,34 @@ struct JupiterTriggerOrdersView: View {
     .onChange(of: walletStore.isUnlocked && !walletStore.submitting) { _, canSignIn in
       if canSignIn, session?.authenticated == false { refresh() }
     }
-    .confirmationDialog(
-      "Review Jupiter cancellation",
-      isPresented: Binding(
-        get: { requestedCancel != nil },
-        set: { if !$0 { requestedCancel = nil } }),
-      titleVisibility: .visible,
-      presenting: requestedCancel
-    ) { order in
-      Button(order.needsWithdrawal ? "Review withdrawal" : "Stop order and review withdrawal",
-        role: order.needsWithdrawal ? nil : .destructive) {
-        prepareWithdrawal(order)
+    .sheet(item: $requestedCancel, onDismiss: {
+      guard let order = withdrawalRequest else { return }
+      withdrawalRequest = nil
+      prepareWithdrawal(order)
+    }) { order in
+      ConfirmationSheet(title: order.needsWithdrawal ? "Review vault withdrawal" : "Cancel Jupiter order",
+        subtitle: "\(order.pair) · Solana", icon: order.needsWithdrawal ? "arrow.down.to.line" : "xmark.circle",
+        dismissTitle: order.needsWithdrawal ? "Cancel" : "Keep order", dismiss: { requestedCancel = nil }
+      ) {
+        ConfirmationDetails {
+          ConfirmationMetric("Remaining in vault", JupiterTriggerOrder.formattedAmount(
+            order.remainingInputAmount, mint: order.inputMint, decimals: order.inputDecimals))
+          if let price = order.price { ConfirmationRow("Trigger", price) }
+          if let funding {
+            ConfirmationRow("Funding wallet", "\(funding.wallet.label) · \(funding.account.shortAddress)")
+          }
+        }
+        ConfirmationNote(text: order.needsWithdrawal
+          ? "Review the return of the remaining funds to your wallet."
+          : "Jupiter will stop this order. You’ll then review the withdrawal to your wallet.")
+      } actions: {
+        ConfirmationButton(title: order.needsWithdrawal ? "Review withdrawal" : "Stop order",
+          role: order.needsWithdrawal ? nil : .destructive
+        ) {
+          withdrawalRequest = order
+          requestedCancel = nil
+        }
       }
-    } message: { order in
-      Text(order.needsWithdrawal
-        ? "Review the return of your remaining funds to the funding wallet."
-        : "Jupiter stops this order when you continue. You’ll then review the withdrawal to the funding wallet.")
     }
     .sheet(item: $withdrawal, onDismiss: refresh) {
       JupiterTriggerWithdrawalReview(withdrawal: $0, walletStore: walletStore)

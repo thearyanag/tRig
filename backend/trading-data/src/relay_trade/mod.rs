@@ -1,4 +1,5 @@
 use crate::{
+    chain_registry,
     execution::{
         self,
         amounts::same_address,
@@ -204,6 +205,7 @@ pub(crate) async fn prepare(state: &AppState, request: QuoteRequest) -> Result<R
 pub(crate) struct StatusRequest {
     pub(crate) request_id: String,
     pub(crate) chain: String,
+    pub(crate) destination_chain: Option<String>,
     pub(crate) transaction_id: String,
     pub(crate) last_valid_block_height: Option<u64>,
 }
@@ -213,6 +215,11 @@ pub(crate) async fn status(
     Query(request): Query<StatusRequest>,
 ) -> Result<Json<Value>> {
     let source = chain_for(&request.chain)?;
+    let destination = request
+        .destination_chain
+        .as_deref()
+        .map(chain_for)
+        .transpose()?;
     let Json(receipt) = wallet::status(Query(wallet::StatusRequest {
         chain: request.chain,
         transaction_id: request.transaction_id.clone(),
@@ -230,14 +237,25 @@ pub(crate) async fn status(
     let report = state
         .execution
         .request(Provider::Relay, Method::GET, status, None, true)
-        .await
-        .map_err(quote_error)?;
-    Ok(Json(
-        json!({"status": settled_status(&report, &source, &request.transaction_id)}),
-    ))
+        .await;
+    if let Ok(report) = report {
+        return Ok(Json(settlement(
+            &report,
+            &source,
+            destination.as_ref(),
+            &request.transaction_id,
+        )));
+    }
+    Ok(Json(bridge_status(
+        "pending",
+        "originConfirmed",
+        &source,
+        &request.transaction_id,
+        None,
+    )))
 }
 
-fn settled_status(report: &Value, source: &Chain, hash: &str) -> &'static str {
+fn settlement(report: &Value, source: &Chain, destination: Option<&Chain>, hash: &str) -> Value {
     let source_matches = report["originChainId"]
         .as_u64()
         .map(|chain| chain.to_string())
@@ -249,20 +267,139 @@ fn settled_status(report: &Value, source: &Chain, hash: &str) -> &'static str {
                     .is_some_and(|entry| same_address(&source.vm, entry, hash))
             })
         });
-    if !source_matches {
-        return "pending";
+    if !source_matches
+        || destination.is_some_and(|chain| {
+            report["destinationChainId"]
+                .as_u64()
+                .map(|id| id.to_string())
+                .as_deref()
+                != Some(chain.provider_id.as_str())
+        })
+    {
+        return bridge_status("pending", "originConfirmed", source, hash, None);
     }
-    match report["status"].as_str() {
-        Some("success")
-            if report["txHashes"].as_array().is_some_and(|hashes| {
-                hashes
-                    .iter()
-                    .any(|entry| entry.as_str().is_some_and(|entry| !entry.is_empty()))
-            }) =>
-        {
-            "confirmed"
+    let relay_status = report["status"].as_str();
+    let outgoing_chain = if relay_status == Some("refund") {
+        Some(source)
+    } else {
+        destination
+    };
+    let outgoing = report["txHashes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find(|tx| {
+            !tx.is_empty() && outgoing_chain.is_none_or(|chain| wallet::valid_id(chain, tx))
+        });
+    let (status, stage) = match relay_status {
+        Some("success") if outgoing.is_some() => ("confirmed", "received"),
+        Some("refund") => ("refunded", "refunded"),
+        Some("failure") if report["refundFailReason"].is_string() => ("failed", "needsAttention"),
+        Some("failure") => ("pending", "fillDelayed"),
+        Some("submitted" | "success") => ("pending", "destinationSubmitted"),
+        Some("pending") => ("pending", "bridging"),
+        _ => ("pending", "originConfirmed"),
+    };
+    let outgoing_url = if matches!(stage, "received" | "refunded" | "destinationSubmitted") {
+        outgoing_chain
+            .zip(outgoing)
+            .and_then(|(chain, tx)| explorer_url(chain, tx))
+    } else {
+        None
+    };
+    bridge_status(status, stage, source, hash, outgoing_url)
+}
+
+fn bridge_status(
+    status: &str,
+    stage: &str,
+    source: &Chain,
+    hash: &str,
+    outgoing_url: Option<String>,
+) -> Value {
+    json!({
+        "status": status,
+        "progress": {
+            "stage": stage,
+            "originURL": explorer_url(source, hash),
+            "outgoingURL": outgoing_url
         }
-        Some("refund") => "failed",
-        _ => "pending",
+    })
+}
+
+fn explorer_url(chain: &Chain, hash: &str) -> Option<String> {
+    if !wallet::valid_id(chain, hash) {
+        return None;
+    }
+    let base = chain_registry::get(&chain.id)?.explorer_url.as_deref()?;
+    let mut url = reqwest::Url::parse(base).ok()?;
+    if url.scheme() != "https" {
+        return None;
+    }
+    url.path_segments_mut()
+        .ok()?
+        .pop_if_empty()
+        .extend(["tx", hash]);
+    Some(url.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_progress_requires_matching_receipts_and_tracks_settlement() {
+        let source = chain_for("solana").unwrap();
+        let destination = chain_for("eip155:8453").unwrap();
+        let origin_tx = bs58::encode([7; 64]).into_string();
+        let fill_tx = format!("0x{}", "a".repeat(64));
+        let mut report = json!({
+            "originChainId": 792703809u64,
+            "destinationChainId": 8453,
+            "inTxHashes": [&origin_tx],
+            "txHashes": [&fill_tx],
+            "status": "submitted"
+        });
+
+        let submitted = settlement(&report, &source, Some(&destination), &origin_tx);
+        assert_eq!(submitted["status"], "pending");
+        assert_eq!(submitted["progress"]["stage"], "destinationSubmitted");
+        assert_eq!(
+            submitted["progress"]["outgoingURL"],
+            format!("https://basescan.org/tx/{fill_tx}")
+        );
+
+        report["status"] = json!("success");
+        assert_eq!(
+            settlement(&report, &source, Some(&destination), &origin_tx)["status"],
+            "confirmed"
+        );
+        report["destinationChainId"] = json!(1);
+        assert_eq!(
+            settlement(&report, &source, Some(&destination), &origin_tx)["status"],
+            "pending"
+        );
+        report["destinationChainId"] = json!(8453);
+
+        report["status"] = json!("failure");
+        assert_eq!(
+            settlement(&report, &source, Some(&destination), &origin_tx)["progress"]["stage"],
+            "fillDelayed"
+        );
+        assert_eq!(
+            settlement(&report, &source, Some(&destination), &origin_tx)["status"],
+            "pending"
+        );
+
+        report["status"] = json!("refund");
+        let refund_tx = bs58::encode([9; 64]).into_string();
+        report["txHashes"] = json!([&refund_tx]);
+        let refunded = settlement(&report, &source, Some(&destination), &origin_tx);
+        assert_eq!(refunded["status"], "refunded");
+        assert_eq!(
+            refunded["progress"]["outgoingURL"],
+            format!("https://solscan.io/tx/{refund_tx}")
+        );
     }
 }

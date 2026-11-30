@@ -24,13 +24,15 @@ final class WalletStore {
   @ObservationIgnored private var expiry: Task<Void, Never>?
   @ObservationIgnored private var authorization: Authorization?
   private(set) var lockID = UUID()
-  private let duration: Duration = .seconds(3 * 60 * 60)
+  private let unlockDuration: TimeInterval
 
   init(vault: WalletVault = .onDevice,
+    unlockDuration: TimeInterval = 3 * 60 * 60,
     accessKey: @escaping @Sendable (WalletVault, LAContext, Bool) throws -> SymmetricKey = {
       try $0.key(context: $1, createIfMissing: $2)
     }) {
     self.vault = vault
+    self.unlockDuration = unlockDuration
     self.accessKey = accessKey
     activity = WalletActivityStore(vault: vault)
     trades = WalletTradeJournal(vault: vault)
@@ -86,6 +88,13 @@ final class WalletStore {
     return unlockKey
   }
 
+  func unlockSession() async throws {
+    try Task.checkCancellation()
+    // The system authentication prompt can dismiss the wallet popover.
+    let request = Task { try await unlock() }
+    try await request.value
+  }
+
   func unlock() async throws {
     guard !wallets.isEmpty else { throw WalletFailure("Add a wallet first.") }
     if currentKey() != nil { return }
@@ -93,9 +102,9 @@ final class WalletStore {
     guard lockID == session else { throw CancellationError() }
     unlockKey = key
     let clock = ContinuousClock()
-    let expiryTime = clock.now.advanced(by: duration)
+    let expiryTime = clock.now.advanced(by: .seconds(unlockDuration))
     deadline = expiryTime
-    unlockUntil = Date.now.addingTimeInterval(3 * 60 * 60)
+    unlockUntil = Date.now.addingTimeInterval(unlockDuration)
     expiry = Task { [weak self] in
       do { try await clock.sleep(until: expiryTime) } catch { return }
       guard let self, self.lockID == session else { return }
@@ -188,7 +197,7 @@ final class WalletStore {
         transactionID: signed.transactionId, createdAt: .now, status: .pending)
       try trades.record(entry)
       // A dropped response can follow a successful submission. Check the recorded ID before retrying.
-      if let status = try? await submit(signed) { try? trades.update(entry.id, to: status) }
+      if let status = try? await submit(signed) { _ = try? trades.update(entry.id, to: status) }
       let result = trades.entries.first { $0.id == entry.id } ?? entry
       if result.status.balanceChanged { refreshBalances() }
       return result

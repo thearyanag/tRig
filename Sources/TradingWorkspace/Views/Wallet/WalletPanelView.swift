@@ -1,15 +1,67 @@
 import AppKit
 import SwiftUI
 
+private struct WalletBalanceTarget: Equatable {
+  let network: WalletNetwork
+  let account: WalletAccount
+
+  func requestID(refresh: UUID) -> String { "\(network.id):\(account.id):\(refresh)" }
+}
+
 struct WalletControl: View {
+  private enum WalletSheet { case setup, swap }
+
   @Environment(WalletStore.self) private var store
   @State private var showing = false
   @State private var showingSetup = false
-  @State private var setupAfterPopover = false
+  @State private var showingSwap = false
+  @State private var sheetAfterPopover: WalletSheet?
   @State private var selectedWalletID: UUID?
-  let marketNetwork: String
+  @State private var networks: [WalletNetwork] = []
+  @State private var networkError: String?
+  @State private var homeRead: (target: WalletBalanceTarget, result: Result<String, WalletFailure>)?
+  let marketAsset: Asset
+
+  private var wallet: TradingWallet? {
+    store.wallets.first { $0.id == selectedWalletID } ?? store.wallets.first
+  }
+
+  private var walletNetworks: [WalletNetwork] {
+    guard let wallet else { return [] }
+    return networks.filter { network in wallet.accounts.contains { $0.family == network.family } }
+  }
+
+  private var homeNetwork: WalletNetwork? {
+    walletNetworks.first { $0.id == marketAsset.chainID } ?? walletNetworks.first
+  }
+
+  private var homeTarget: WalletBalanceTarget? {
+    guard let network = homeNetwork,
+      let account = wallet?.accounts.first(where: { $0.family == network.family })
+    else { return nil }
+    return WalletBalanceTarget(network: network, account: account)
+  }
+
+  private var homeBalance: Result<String, WalletFailure>? {
+    homeRead?.target == homeTarget ? homeRead?.result : nil
+  }
+
+  private var needsWalletData: Bool { showing || store.isUnlocked }
+
+  private var toolbarBalance: (display: String, exact: String)? {
+    guard store.isUnlocked, let network = homeNetwork,
+      let amount = try? homeBalance?.get()
+    else { return nil }
+    return ("\(DisplayFormat.compactBalance(amount)) \(network.symbol)", "\(amount) \(network.symbol)")
+  }
+
+  private var toolbarStatus: String {
+    if wallet == nil { return "Wallet" }
+    return store.isUnlocked ? "Wallet unlocked" : "Wallet locked"
+  }
 
   var body: some View {
+    let balance = toolbarBalance
     Button {
       if store.wallets.isEmpty && store.loadError == nil {
         showingSetup = true
@@ -17,22 +69,59 @@ struct WalletControl: View {
         showing.toggle()
       }
     } label: {
-      Label(store.wallets.isEmpty ? "Wallet" : store.isUnlocked ? "Wallet" : "Wallet locked",
+      Label(balance?.display ?? toolbarStatus,
         systemImage: store.wallets.isEmpty ? "wallet.bifold" : store.isUnlocked ? "lock.open" : "lock")
-        .font(AppTypography.caption).padding(.horizontal, 11).frame(height: 30)
+        .font(AppTypography.caption).monospacedDigit().padding(.horizontal, 11).frame(height: 30)
     }
     .buttonStyle(TerminalControlStyle(glass: .init(cornerRadius: 15)))
+    .help(balance?.exact ?? toolbarStatus)
     .accessibilityLabel("Wallet")
+    .accessibilityValue(balance.map { "Unlocked, \($0.exact) available" }
+      ?? (store.wallets.isEmpty ? "" : store.isUnlocked ? "Unlocked" : "Locked"))
+    .task(id: needsWalletData) {
+      guard needsWalletData else { return }
+      do {
+        let available = try await WalletNetworkClient().networks()
+        guard !Task.isCancelled else { return }
+        networks = available
+        networkError = nil
+      } catch {
+        guard !Task.isCancelled else { return }
+        if networks.isEmpty { networks = [.solana] }
+        networkError = "Couldn’t load the wallet network list."
+      }
+    }
+    .task(id: needsWalletData ? homeTarget?.requestID(refresh: store.balanceRefreshID) : nil) {
+      guard needsWalletData, let target = homeTarget else { return }
+      let result: Result<String, WalletFailure>
+      do {
+        let balance = try await WalletNetworkClient().balance(network: target.network, account: target.account)
+        result = .success(balance.amount)
+      } catch {
+        result = .failure(WalletFailure(error.localizedDescription))
+      }
+      if !Task.isCancelled { homeRead = (target, result) }
+    }
     .popover(isPresented: $showing, arrowEdge: .top) {
-      WalletPanelView(marketNetwork: marketNetwork, selectedWalletID: $selectedWalletID) {
-        setupAfterPopover = true
+      WalletPanelView(marketNetwork: marketAsset.chainID, wallet: wallet, selectedWalletID: $selectedWalletID,
+        walletNetworks: walletNetworks, homeNetwork: homeNetwork, homeBalance: homeBalance,
+        networkError: networkError) {
+        sheetAfterPopover = .setup
+        showing = false
+      } onSwap: {
+        sheetAfterPopover = .swap
         showing = false
       }
         .preferredColorScheme(.dark)
         .onDisappear {
-          guard setupAfterPopover else { return }
-          setupAfterPopover = false
-          Task { showingSetup = true }
+          guard let sheet = sheetAfterPopover else { return }
+          sheetAfterPopover = nil
+          Task {
+            switch sheet {
+            case .setup: showingSetup = true
+            case .swap: showingSwap = true
+            }
+          }
         }
     }
     .sheet(isPresented: $showingSetup, onDismiss: {
@@ -46,61 +135,53 @@ struct WalletControl: View {
       .interactiveDismissDisabled(store.savingWallet)
       .preferredColorScheme(.dark)
     }
+    .sheet(isPresented: $showingSwap) {
+      ExecutionQuoteView(marketAsset: marketAsset, initialChain: homeNetwork?.id ?? marketAsset.chainID,
+        initialFundingWalletID: wallet?.id)
+    }
   }
 }
 
 struct WalletPanelView: View {
   let marketNetwork: String
+  let wallet: TradingWallet?
   @Binding var selectedWalletID: UUID?
+  let walletNetworks: [WalletNetwork]
+  let homeNetwork: WalletNetwork?
+  let homeBalance: Result<String, WalletFailure>?
+  let networkError: String?
   let onAddWallet: () -> Void
+  let onSwap: () -> Void
   @Environment(WalletStore.self) private var store
 
   private enum Screen { case home, receive, send, backup, activity }
   @State private var screen = Screen.home
   @State private var sendFamily = WalletFamily.solana
   @State private var networkID = "solana"
-  @State private var networks = [WalletNetwork.solana]
-  @State private var networkError: String?
-  @State private var loadedBalance: WalletNetworkClient.Balance?
-  @State private var loadedBalanceKey: String?
-  @State private var loadingBalance = false
-  @State private var balanceError: String?
+  @State private var sendRead: (target: WalletBalanceTarget, amount: String)?
   @State private var showingAddresses = false
   @State private var error: String?
   @State private var backup: WalletSecret?
   @State private var walletAction: Task<Void, Never>?
 
-  private var wallet: TradingWallet? {
-    store.wallets.first { $0.id == selectedWalletID } ?? store.wallets.first
-  }
-
-  private var walletNetworks: [WalletNetwork] {
-    guard let wallet else { return [] }
-    return networks.filter { network in wallet.accounts.contains { $0.family == network.family } }
-  }
-
   private var network: WalletNetwork? {
-    let selected = walletNetworks.first { $0.id == networkID }
-    if screen == .send {
-      return selected?.family == sendFamily ? selected : nil
-    }
-    return selected ?? walletNetworks.first
+    guard screen == .send else { return homeNetwork }
+    return walletNetworks.first { $0.id == networkID && $0.family == sendFamily }
   }
 
-  private var account: WalletAccount? {
-    guard let network else { return nil }
-    return wallet?.accounts.first { $0.family == network.family }
+  private var sendTarget: WalletBalanceTarget? {
+    guard screen == .send, let network, network != homeNetwork,
+      let account = wallet?.accounts.first(where: { $0.family == network.family })
+    else { return nil }
+    return WalletBalanceTarget(network: network, account: account)
   }
 
-  private var balanceKey: String {
-    [network?.id ?? "", account?.id ?? ""].joined(separator: ":")
+  private var balance: String? {
+    if network == homeNetwork { return try? homeBalance?.get() }
+    return sendRead?.target == sendTarget ? sendRead?.amount : nil
   }
 
-  private var balance: WalletNetworkClient.Balance? {
-    loadedBalanceKey == balanceKey ? loadedBalance : nil
-  }
-
-  private var emptyBalance: Bool { balance.map { Decimal(string: $0.amount) == .zero } == true }
+  private var emptyBalance: Bool { balance.map { Decimal(string: $0) == .zero } == true }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 13) {
@@ -109,7 +190,7 @@ struct WalletPanelView: View {
       case .receive: receive
       case .send:
         if let wallet, let account = wallet.addressAccounts.first(where: { $0.family == sendFamily }) {
-          WalletSendView(wallet: wallet, network: network, account: account, balance: balance?.amount,
+          WalletSendView(wallet: wallet, network: network, account: account, balance: balance,
             availableNetworks: walletNetworks, family: $sendFamily, networkID: $networkID,
             onBack: { goHome() })
             .id("\(sendFamily.rawValue):\(networkID):\(account.id)")
@@ -117,24 +198,19 @@ struct WalletPanelView: View {
       case .backup: backupScreen
       case .activity:
         backHeader("Wallet Activity")
-        WalletActivityView(store: store, wallet: wallet)
+        WalletActivityView(store: store, wallet: wallet, networks: walletNetworks)
       }
       if let error { Text(error).font(AppTypography.caption).foregroundStyle(.orange) }
     }
     .padding(17)
     .frame(width: 380)
     .background(TerminalStyle.panel)
-    .task {
-      do {
-        networks = try await WalletNetworkClient().networks()
-        if screen == .home { chooseNetwork(preferred: marketNetwork) }
-      } catch {
-        if !Task.isCancelled { networkError = "Couldn’t load the wallet network list." }
-      }
-    }
-    .task(id: balanceKey + ":" + store.balanceRefreshID.uuidString) { await readBalance() }
-    .onChange(of: marketNetwork) { _, market in
-      if screen == .home { chooseNetwork(preferred: market) }
+    .task(id: sendTarget?.requestID(refresh: store.balanceRefreshID)) {
+      guard let target = sendTarget,
+        let value = try? await WalletNetworkClient().balance(network: target.network, account: target.account),
+        !Task.isCancelled
+      else { return }
+      sendRead = (target, value.amount)
     }
     .onChange(of: store.lockID) { _, _ in
       backup = nil
@@ -154,12 +230,14 @@ struct WalletPanelView: View {
         if let networkError { Text(networkError).font(AppTypography.caption).foregroundStyle(.orange) }
         HStack(spacing: 8) {
           walletActionButton(
-            emptyBalance ? "Receive \(network?.symbol ?? "")" : "Receive",
-            icon: "arrow.down.to.line", primary: emptyBalance
+            "Receive", icon: "arrow.down.to.line", primary: emptyBalance
           ) { open(.receive) }
           .disabled(wallet.addressAccounts.isEmpty)
           walletActionButton("Send", icon: "arrow.up.right") { open(.send) }
             .disabled(network == nil || (emptyBalance && walletNetworks.count == 1))
+          walletActionButton("Swap", icon: "arrow.left.arrow.right", action: onSwap)
+            .disabled(wallet.addressAccounts.isEmpty)
+            .help("Swap or bridge assets")
           walletActionButton("Activity", icon: "clock") { open(.activity) }
         }
       }
@@ -173,7 +251,6 @@ struct WalletPanelView: View {
           Button {
             showingAddresses = false
             selectedWalletID = item.id
-            chooseNetwork(preferred: marketNetwork)
           } label: {
             if item.id == wallet.id { Label(item.label, systemImage: "checkmark") }
             else { Text(item.label) }
@@ -201,14 +278,15 @@ struct WalletPanelView: View {
       }
       Spacer(minLength: 4)
       Button(action: toggleLock) {
-        Label(store.isUnlocked ? "Unlocked" : "Locked",
-          systemImage: store.isUnlocked ? "lock.open" : "lock")
+        Label(store.isUnlocked ? "Lock" : "Unlock",
+          systemImage: store.isUnlocked ? "lock" : "lock.open")
           .font(AppTypography.caption).padding(.horizontal, 7).frame(height: 26)
           .background(TerminalStyle.field, in: RoundedRectangle(cornerRadius: 6))
+          .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(TerminalStyle.border))
       }
       .buttonStyle(.plain)
-      .foregroundStyle(store.isUnlocked ? TerminalStyle.buy : .secondary)
       .accessibilityLabel(store.isUnlocked ? "Lock wallet" : "Unlock wallet")
+      .accessibilityValue(store.isUnlocked ? "Unlocked" : "Locked")
       .help(store.isUnlocked ? "Lock wallet" : "Unlock wallet")
       .disabled(store.authorizing)
       Menu {
@@ -226,14 +304,17 @@ struct WalletPanelView: View {
     VStack(alignment: .leading, spacing: 5) {
       if let network {
         if let balance {
-          Text("\(balance.amount) \(network.symbol)").font(AppTypography.titleBold)
+          Text("\(DisplayFormat.compactBalance(balance)) \(network.symbol)")
+            .font(AppTypography.titleBold)
+            .help("\(balance) \(network.symbol)")
+            .accessibilityLabel("\(balance) \(network.symbol)")
           Text("Available on \(network.name)").foregroundStyle(.secondary)
           if emptyBalance {
             Text("Add \(network.symbol) to this wallet to get started.")
               .font(AppTypography.caption).foregroundStyle(.secondary).padding(.top, 5)
           }
-        } else if let balanceError, !loadingBalance {
-          Text(balanceError).font(AppTypography.caption).foregroundStyle(.secondary)
+        } else if case .failure(let error) = homeBalance {
+          Text(error.localizedDescription).font(AppTypography.caption).foregroundStyle(.secondary)
         } else {
           ProgressView("Reading \(network.name) balance…").controlSize(.small)
         }
@@ -265,14 +346,14 @@ struct WalletPanelView: View {
   private func goHome() {
     backup = nil
     error = nil
-    chooseNetwork(preferred: marketNetwork)
     screen = .home
   }
 
   private func toggleLock() {
+    error = nil
     if store.isUnlocked { store.lock(); return }
     walletAction = Task {
-      do { try await store.unlock() }
+      do { try await store.unlockSession() }
       catch is CancellationError { }
       catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
@@ -323,26 +404,6 @@ struct WalletPanelView: View {
       }.buttonStyle(.borderless).accessibilityLabel("Back to wallet")
       Text(title).font(AppTypography.headline)
     }
-  }
-
-  private func chooseNetwork(preferred: String) {
-    if walletNetworks.contains(where: { $0.id == preferred }) { networkID = preferred }
-    else if let first = walletNetworks.first { networkID = first.id }
-  }
-
-  private func readBalance() async {
-    let key = balanceKey
-    loadedBalance = nil; loadedBalanceKey = nil; balanceError = nil; loadingBalance = false
-    guard let network, let account else { return }
-    loadingBalance = true
-    defer { if !Task.isCancelled { loadingBalance = false } }
-    do {
-      let value = try await WalletNetworkClient().balance(network: network, account: account)
-      guard !Task.isCancelled, key == balanceKey else { return }
-      loadedBalance = value
-      loadedBalanceKey = key
-    }
-    catch { if !Task.isCancelled { balanceError = error.localizedDescription } }
   }
 
   private func showBackup(_ wallet: TradingWallet) {

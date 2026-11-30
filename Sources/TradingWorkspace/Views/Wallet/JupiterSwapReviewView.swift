@@ -15,60 +15,57 @@ struct JupiterSwapReviewView: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { context in
-      VStack(alignment: .leading, spacing: 16) {
-        Text(receipt == nil ? "Review swap" : "Swap activity").font(AppTypography.title2Semibold)
-        row("Funding wallet", "\(wallet.label) · \(account.shortAddress)")
+      ConfirmationSheet(title: receipt == nil ? "Review swap" : "Swap activity",
+        subtitle: "Solana · Jupiter", icon: "arrow.left.arrow.right",
+        dismissTitle: receipt == nil ? "Cancel" : "Done", busy: store.submitting,
+        dismiss: { dismiss() }
+      ) {
         if let receipt {
           receiptDetails(store.trades.entries.first { $0.id == receipt.id } ?? receipt)
         } else if let plan {
-          row("You pay", "\(quote.payAmount) \(quote.paySymbol)")
-          row("Estimated receive", "\(units(plan.outAmount, quote.outputDecimals)) \(quote.receiveSymbol)")
-          row("Quoted minimum receive", "\(units(plan.terms.minimumOut, quote.outputDecimals)) \(quote.receiveSymbol)")
-          row("Jupiter fee", "\(DisplayFormat.number(Decimal(plan.feeBps) / 100, decimals: 2))%")
-          row("Quoted network cost", "\(units(plan.terms.maxNetworkCost, 9)) SOL")
-          if plan.expiry <= context.date {
-            Text("Swap review expired. Refresh for current terms.")
-              .font(AppTypography.callout).foregroundStyle(.orange)
-          }
-        } else if busy {
-          HStack(spacing: 8) {
-            ProgressView().controlSize(.small)
-            Text("Preparing Jupiter’s transaction…").foregroundStyle(.secondary)
-          }
-        }
-        if let error {
-          Text(error).font(AppTypography.callout)
-            .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-        }
-        Divider()
-        HStack {
-          Button(receipt == nil ? "Cancel" : "Done") { dismiss() }.keyboardShortcut(.cancelAction)
-          Spacer()
-          if receipt == nil {
-            if let plan, plan.expiry > context.date {
-              Button(store.isUnlocked ? "Confirm swap" : "Unlock wallet") {
-                if store.isUnlocked { confirm(plan) }
-                else { unlock() }
-              }.buttonStyle(.borderedProminent).disabled(busy || store.submitting)
-            } else if !busy {
-              Button("Refresh review") { reviewID = UUID() }.buttonStyle(.borderedProminent)
+          ConfirmationDetails {
+            HStack(alignment: .top, spacing: 14) {
+              ConfirmationMetric("You pay", "\(quote.payAmount) \(quote.paySymbol)")
+              ConfirmationMetric("Estimated receive",
+                "\(units(plan.outAmount, quote.outputDecimals)) \(quote.receiveSymbol)")
             }
           }
-        }.disabled(store.submitting)
-      }.padding(28).frame(width: 460)
+          ConfirmationDetails {
+            ConfirmationRow("Funding wallet", "\(wallet.label) · \(account.shortAddress)")
+            ConfirmationRow("Minimum receive",
+              "\(units(plan.terms.minimumOut, quote.outputDecimals)) \(quote.receiveSymbol)")
+            ConfirmationRow("Jupiter fee", "\(DisplayFormat.number(Decimal(plan.feeBps) / 100, decimals: 2))%")
+            ConfirmationRow("Quoted network cost", "\(units(plan.terms.maxNetworkCost, 9)) SOL")
+          }
+          if plan.expiry <= context.date {
+            ConfirmationNote(text: "Swap review expired. Refresh for current terms.", warning: true)
+          }
+        } else {
+          ConfirmationDetails {
+            ConfirmationRow("Funding wallet", "\(wallet.label) · \(account.shortAddress)")
+            if busy {
+              HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Preparing Jupiter’s transaction…").foregroundStyle(.secondary)
+              }
+            }
+          }
+        }
+        if let error { ConfirmationNote(text: error, warning: true) }
+      } actions: {
+        if receipt == nil {
+          if let plan, plan.expiry > context.date {
+            ConfirmationButton(title: store.isUnlocked ? "Confirm swap" : "Unlock wallet") {
+              if store.isUnlocked { confirm(plan) }
+              else { unlock() }
+            }.disabled(busy || store.submitting)
+          } else if !busy {
+            ConfirmationButton(title: "Refresh review") { reviewID = UUID() }
+          }
+        }
+      }
     }
-    .font(AppTypography.body)
     .task(id: reviewID) { await prepare() }
-    .interactiveDismissDisabled(store.submitting)
-  }
-
-  private func row(_ label: String, _ value: String) -> some View {
-    HStack(alignment: .firstTextBaseline) {
-      Text(label).foregroundStyle(.secondary)
-      Spacer()
-      Text(verbatim: value).monospacedDigit().multilineTextAlignment(.trailing)
-        .textSelection(.enabled)
-    }
   }
 
   private func units(_ value: String, _ decimals: Int) -> String {
@@ -76,13 +73,11 @@ struct JupiterSwapReviewView: View {
   }
 
   private func receiptDetails(_ receipt: WalletTradeActivity) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
-      row("Status", receipt.status.label)
-      Text(verbatim: receipt.transactionID)
-        .font(AppTypography.caption).monospaced().textSelection(.enabled)
+    ConfirmationDetails {
+      ConfirmationRow("Status", receipt.status.label)
+      ConfirmationAddress("Transaction ID", receipt.transactionID)
       if receipt.status == .pending {
-        Text("Track confirmation in Wallet Activity. Check the status before sending again.")
-          .font(AppTypography.callout).foregroundStyle(.secondary)
+        ConfirmationNote(text: "Track confirmation in Wallet Activity before trying again.")
       }
     }
   }

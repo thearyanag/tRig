@@ -121,6 +121,8 @@ pub(crate) async fn evm_review(
         amount: quote.pay_amount.clone(),
         receive: quote.receive_amount.clone(),
         minimum_receive: quote.minimum_receive.clone().unwrap_or_else(|| "—".into()),
+        fees: quote.fees.clone(),
+        price_impact_percent: quote.price_impact_percent.clone(),
         balance: None,
         fee: wallet::format_amount(&fee, chain).unwrap_or_else(|_| "—".into()),
         fee_symbol: chain
@@ -176,6 +178,8 @@ pub(crate) async fn solana_review(
         amount: quote.pay_amount.clone(),
         receive: quote.receive_amount.clone(),
         minimum_receive: quote.minimum_receive.clone().unwrap_or_else(|| "—".into()),
+        fees: quote.fees.clone(),
+        price_impact_percent: quote.price_impact_percent.clone(),
         balance: None,
         fee: fee.unwrap_or_else(|| "—".into()),
         fee_symbol: "SOL".into(),

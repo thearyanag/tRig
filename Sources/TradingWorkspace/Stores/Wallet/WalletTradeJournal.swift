@@ -24,8 +24,10 @@ final class WalletTradeJournal {
   func checkNew(_ details: WalletTradeDetails) throws {
     guard !loadFailure else { throw WalletFailure("Couldn’t open the trading activity file.") }
     guard !entries.contains(where: {
+      // Flash uses a stable wallet-and-token request ID. A later order may need a fresh approval or setup.
       $0.details.provider == details.provider && $0.details.chain == details.chain
         && $0.details.requestID == details.requestID
+        && (details.provider != .flashApproval || $0.status == .pending)
     }) else {
       throw WalletFailure("This request is already in Activity. Check its status before trading again.")
     }
@@ -39,13 +41,20 @@ final class WalletTradeJournal {
     try save([entry] + entries)
   }
 
-  func update(_ id: String, to status: WalletTradeStatus) throws {
-    guard status != .pending,
-      let index = entries.firstIndex(where: { $0.id == id && $0.status == .pending })
-    else { return }
+  @discardableResult
+  func update(_ id: String, to status: WalletTradeStatus, progress: WalletBridgeProgress? = nil) throws -> Bool {
+    guard let index = entries.firstIndex(where: { $0.id == id && $0.status == .pending })
+    else { return false }
+    let existing = entries[index]
+    // A Relay lookup can briefly be unavailable after the origin has confirmed.
+    let latestProgress = progress?.stage == .originConfirmed && existing.progress != nil
+      ? existing.progress : progress ?? existing.progress
+    guard existing.status != status || existing.progress != latestProgress else { return false }
     var updated = entries
     updated[index].status = status
+    updated[index].progress = latestProgress
     try save(updated)
+    return status.balanceChanged
   }
 
   func refresh() async -> Bool {
@@ -61,16 +70,21 @@ final class WalletTradeJournal {
     for offset in 0..<count {
       let entry = pending[(start + offset) % pending.count]
       if Task.isCancelled { break }
-      guard let status = try? await checkStatus(entry), status != .pending else { continue }
+      guard let report = try? await checkStatus(entry) else { continue }
       do {
-        try update(entry.id, to: status)
-        confirmed = confirmed || status.balanceChanged
+        let changedBalance = try update(entry.id, to: report.status, progress: report.progress)
+        confirmed = confirmed || changedBalance
       } catch { break }
     }
     return confirmed
   }
 
-  private func checkStatus(_ entry: WalletTradeActivity) async throws -> WalletTradeStatus {
+  private struct Status: Decodable {
+    let status: WalletTradeStatus
+    let progress: WalletBridgeProgress?
+  }
+
+  private func checkStatus(_ entry: WalletTradeActivity) async throws -> Status {
     let path: String
     switch entry.details.provider {
     case .jupiter: path = "api/swap/jupiter/status"
@@ -93,9 +107,8 @@ final class WalletTradeJournal {
     if let height = entry.details.lastValidBlockHeight {
       query.append(URLQueryItem(name: "lastValidBlockHeight", value: String(height)))
     }
-    struct Status: Decodable { let status: WalletTradeStatus }
     let data = try await LocalBackendClient.get(path, query: query)
-    return try JSONDecoder().decode(Status.self, from: data).status
+    return try JSONDecoder().decode(Status.self, from: data)
   }
 
   private func save(_ updated: [WalletTradeActivity]) throws {

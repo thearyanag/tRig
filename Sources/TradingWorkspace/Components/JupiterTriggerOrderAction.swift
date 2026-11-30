@@ -52,25 +52,23 @@ private struct JupiterTriggerDepositConfirmation: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { clock in
-      VStack(alignment: .leading, spacing: 14) {
-        Text("Review \(title)").font(AppTypography.title2Semibold)
+      ConfirmationSheet(title: activity == nil ? "Review \(title)" : "Jupiter order activity",
+        subtitle: "Solana · Jupiter Trigger", icon: "scope",
+        dismissTitle: activity == nil ? "Cancel" : "Done", busy: working, dismiss: { dismiss() }
+      ) {
         if let activity {
           receipt(activity)
         } else {
           terms
           if let review, review.expiry <= clock.date {
-            Text("The deposit review expired. Refresh to continue.").foregroundStyle(.orange)
+            ConfirmationNote(text: "The deposit review expired. Refresh to continue.", warning: true)
           }
         }
-        if let error { Text(error).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        Divider()
+        if let error { ConfirmationNote(text: error, warning: true) }
+      } actions: {
         actions(now: clock.date)
       }
-      .font(AppTypography.callout)
-      .padding(22).frame(width: 475)
     }
-    .background(TerminalStyle.canvas)
-    .interactiveDismissDisabled(working)
     .task { await loadReview() }
     .onChange(of: walletStore.isUnlocked && !walletStore.submitting) { _, canSignIn in
       if canSignIn, session?.authenticated == false { resumeReview() }
@@ -78,64 +76,61 @@ private struct JupiterTriggerDepositConfirmation: View {
   }
 
   private var terms: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      LabeledContent("Funding wallet", value: "\(wallet.label) · \(account.shortAddress)")
-      LabeledContent("Vault deposit", value:
-        "\(JupiterSwapPlan.units(intent.inputAmount, decimals: intent.inputDecimals)) \(spendSymbol)")
-      LabeledContent("Trigger", value:
-        "\(triggerSymbol) \(intent.triggerCondition.rawValue) $\(intent.triggerPriceUsd)")
-      LabeledContent("Slippage", value: "\(DisplayFormat.number(Decimal(intent.slippageBps) / 100, decimals: 2))%")
-      if let review {
-        LabeledContent("Vault address") {
-          Text(verbatim: review.signingPlan.vault).font(AppTypography.caption).monospaced()
-            .textSelection(.enabled)
+    Group {
+      ConfirmationDetails {
+        HStack(alignment: .top, spacing: 14) {
+          ConfirmationMetric("Vault deposit",
+            "\(JupiterSwapPlan.units(intent.inputAmount, decimals: intent.inputDecimals)) \(spendSymbol)")
+          ConfirmationMetric("Trigger",
+            "\(triggerSymbol) \(intent.triggerCondition.rawValue) $\(intent.triggerPriceUsd)")
         }
-        LabeledContent("Network fee", value: review.feeLamports == "0"
-          ? "—" : "\(JupiterSwapPlan.units(review.feeLamports, decimals: 9)) SOL")
-        if review.rentLamports != "0" {
-          LabeledContent("Account rent", value: "\(JupiterSwapPlan.units(review.rentLamports, decimals: 9)) SOL")
-        }
-        LabeledContent("Order expires", value: review.orderExpiry.formatted(date: .abbreviated, time: .shortened))
       }
-      Text("Jupiter holds this deposit in your Privy-managed vault. Use Orders to withdraw unused funds after cancellation or expiry.")
-        .font(AppTypography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      ConfirmationDetails {
+        ConfirmationRow("Funding wallet", "\(wallet.label) · \(account.shortAddress)")
+        ConfirmationRow("Slippage", "\(DisplayFormat.number(Decimal(intent.slippageBps) / 100, decimals: 2))%")
+        if let review {
+          ConfirmationRow("Network fee", review.feeLamports == "0"
+            ? "—" : "\(JupiterSwapPlan.units(review.feeLamports, decimals: 9)) SOL")
+          if review.rentLamports != "0" {
+            ConfirmationRow("Account rent", "\(JupiterSwapPlan.units(review.rentLamports, decimals: 9)) SOL")
+          }
+          ConfirmationRow("Order expires", review.orderExpiry.formatted(date: .abbreviated, time: .shortened))
+          Divider()
+          ConfirmationAddress("Vault address", review.signingPlan.vault)
+        }
+      }
+      ConfirmationNote(text: "Jupiter holds this deposit in your vault. You can withdraw unused funds from Orders after cancellation or expiry.")
     }
   }
 
   private func receipt(_ entry: WalletTradeActivity) -> some View {
     let status = walletStore.trades.entries.first { $0.id == entry.id }?.status ?? entry.status
-    return VStack(alignment: .leading, spacing: 8) {
-      LabeledContent("Deposit status", value: status.label)
-      if let orderID {
-        LabeledContent("Order ID") { Text(verbatim: orderID).textSelection(.enabled) }
+    return Group {
+      ConfirmationDetails {
+        ConfirmationRow("Deposit status", status.label)
+        if let orderID { ConfirmationAddress("Order ID", orderID) }
+        ConfirmationAddress("Transaction ID", entry.transactionID)
       }
-      Text(verbatim: entry.transactionID).font(AppTypography.caption).monospaced().textSelection(.enabled)
-      Text("Check Orders for the current order status.").foregroundStyle(.secondary)
+      ConfirmationNote(text: "Check Orders for the current order status.")
     }
   }
 
-  private func actions(now: Date) -> some View {
-    HStack {
-      Button(activity == nil ? "Cancel" : "Done") { dismiss() }
-        .keyboardShortcut(.cancelAction).disabled(working)
-      Spacer()
-      if working {
-        ProgressView().controlSize(.small)
-      } else if activity == nil {
-        if session == nil {
-          Button("Retry") { Task { await loadReview() } }.buttonStyle(.borderedProminent)
-        } else if session?.authenticated == false {
-          Button(walletStore.isUnlocked ? "Retry" : "Unlock wallet") {
-            Task { await loadReview(unlockIfNeeded: true) }
-          }
-            .buttonStyle(.borderedProminent).disabled(walletStore.submitting)
-        } else if let review, review.expiry > now {
-          Button(walletStore.isUnlocked ? "Deposit and place order" : "Unlock wallet") {
-            Task { await confirm(review) }
-          }.buttonStyle(.borderedProminent).disabled(walletStore.submitting)
-        } else {
-          Button("Refresh review") { Task { await loadReview() } }.buttonStyle(.borderedProminent)
-        }
+  @ViewBuilder private func actions(now: Date) -> some View {
+    if working {
+      ProgressView().controlSize(.small).accessibilityLabel("Preparing order")
+    } else if activity == nil {
+      if session == nil {
+        ConfirmationButton(title: "Retry") { Task { await loadReview() } }
+      } else if session?.authenticated == false {
+        ConfirmationButton(title: walletStore.isUnlocked ? "Retry" : "Unlock wallet") {
+          Task { await loadReview(unlockIfNeeded: true) }
+        }.disabled(walletStore.submitting)
+      } else if let review, review.expiry > now {
+        ConfirmationButton(title: walletStore.isUnlocked ? "Deposit and place order" : "Unlock wallet") {
+          Task { await confirm(review) }
+        }.disabled(walletStore.submitting)
+      } else {
+        ConfirmationButton(title: "Refresh review") { Task { await loadReview() } }
       }
     }
   }

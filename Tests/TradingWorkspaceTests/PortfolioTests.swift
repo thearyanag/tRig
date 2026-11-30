@@ -20,6 +20,15 @@ import Testing
   #expect(PortfolioFormat.percent(nil) == nil)
 }
 
+@Test func compactWalletBalancesRoundAndKeepTinyAmountsVisible() {
+  #expect(DisplayFormat.compactBalance("0.005069477938120097") == "0.00507")
+  #expect(DisplayFormat.compactBalance("12.987654") == "12.9877")
+  #expect(DisplayFormat.compactBalance("0.0000123456") == "0.0₄123")
+  #expect(DisplayFormat.compactBalance("0.000000000000000001") == "0.0₁₇1")
+  #expect(DisplayFormat.compactBalance("0.000099999") == "0.0001")
+  #expect(DisplayFormat.compactBalance("0") == "0")
+}
+
 @Test func portfolioPayloadBindsSourceWalletAndPeriodAtTheNativeBoundary() throws {
   let payload = PortfolioProviderPayload(
     source: .fomo, wallet: "expected-wallet", period: .week,

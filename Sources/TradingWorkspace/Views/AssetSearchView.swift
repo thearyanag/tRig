@@ -4,6 +4,7 @@ struct AssetSearchView: View {
   let workspace: WorkspaceStore
   var onOpen: () -> Void = {}
   var initialChain = "all"
+  var nativeTokens: [Asset] = []
   var onSelect: ((Asset) -> Void)? = nil
   @Environment(\.dismiss) private var dismiss
   @State private var query = ""
@@ -22,13 +23,22 @@ struct AssetSearchView: View {
 
   private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var displayed: [Asset] {
-    if submittedQuery == term { return results }
-    return workspace.watchlist.filter { asset in
-      (asset.isSolana || networks.networks.contains { $0.id == asset.chainID })
-        && (chain == "all" || asset.chainID == chain)
-        && (term.isEmpty || asset.symbol.localizedCaseInsensitiveContains(term)
-          || asset.name.localizedCaseInsensitiveContains(term) || asset.id == term)
+    let native = nativeTokens.filter { matchesFilters($0) }
+    let nativeIDs = Set(native.map(\.identity))
+    if submittedQuery == term {
+      return native + results.filter { !nativeIDs.contains($0.identity) }
     }
+    let watched = workspace.watchlist.filter { asset in
+      (asset.isSolana || networks.networks.contains { $0.id == asset.chainID })
+        && matchesFilters(asset)
+    }
+    return native + watched.filter { !nativeIDs.contains($0.identity) }
+  }
+  private func matchesFilters(_ asset: Asset) -> Bool {
+    (chain == "all" || asset.chainID == chain)
+      && (term.isEmpty || asset.symbol.localizedCaseInsensitiveContains(term)
+        || asset.name.localizedCaseInsensitiveContains(term)
+        || (asset.isSolana ? asset.id == term : asset.id.caseInsensitiveCompare(term) == .orderedSame))
   }
   private var selected: Asset? {
     guard error == nil else { return nil }
@@ -36,7 +46,12 @@ struct AssetSearchView: View {
   }
   private var networkName: String {
     networks.networks.first { $0.id == chain }?.name
+      ?? nativeTokens.first { $0.chainID == chain }?.network
       ?? (chain == "solana" ? "Solana" : chain == "all" ? "All networks" : chain)
+  }
+  private var extraNetworks: [Asset] {
+    let marketIDs = Set(networks.networks.map(\.id))
+    return nativeTokens.filter { $0.chainID != "solana" && !marketIDs.contains($0.chainID) }
   }
 
   var body: some View {
@@ -66,6 +81,7 @@ struct AssetSearchView: View {
       await networks.load()
       if !networks.networks.isEmpty && chain != "all" && chain != "solana"
         && !networks.networks.contains(where: { $0.id == chain })
+        && !nativeTokens.contains(where: { $0.chainID == chain })
       {
         chain = "all"
       }
@@ -114,6 +130,7 @@ struct AssetSearchView: View {
           Text("Solana").tag("solana")
         }
         ForEach(networks.networks) { Text($0.name).tag($0.id) }
+        ForEach(extraNetworks, id: \.chainID) { Text($0.network).tag($0.chainID) }
       }
       .pickerStyle(.inline)
     } label: {
@@ -156,7 +173,7 @@ struct AssetSearchView: View {
     } else {
       let rows = min(displayed.count, 6)
       HStack {
-        Text(submittedQuery == term ? "Results" : "Watchlist")
+        Text(submittedQuery == term ? "Results" : nativeTokens.isEmpty ? "Watchlist" : "Tokens")
         Spacer()
         if isLoading {
           ProgressView().controlSize(.mini).accessibilityLabel("Searching markets")
@@ -170,7 +187,9 @@ struct AssetSearchView: View {
             ForEach(displayed, id: \.identity) { asset in
               AssetSearchResultRow(
                 asset: asset, selected: asset.identity == selection,
-                watched: workspace.isWatched(asset), height: rowHeight
+                watched: workspace.isWatched(asset), showsMarketStatus: onSelect == nil,
+                isNative: nativeTokens.contains { $0.identity == asset.identity },
+                height: rowHeight
               ) { open(asset) }
               .id(asset.identity)
             }
@@ -210,7 +229,7 @@ struct AssetSearchView: View {
       }
       Button(action: primaryAction) {
         HStack(spacing: 8) {
-          Text(selected == nil ? "Search" : "Open")
+          Text(selected == nil ? "Search" : onSelect == nil ? "Open" : "Select")
           Text("↵").accessibilityHidden(true)
         }
         .font(AppTypography.caption)
@@ -220,7 +239,7 @@ struct AssetSearchView: View {
       }
       .buttonStyle(.plain).disabled(isLoading || (selected == nil && term.isEmpty))
       .opacity(isLoading || (selected == nil && term.isEmpty) ? 0.44 : 1)
-      .accessibilityLabel(selected == nil ? "Search markets" : "Open asset")
+      .accessibilityLabel(selected == nil ? "Search markets" : onSelect == nil ? "Open asset" : "Select token")
     }
     .font(AppTypography.caption)
     .foregroundStyle(.secondary)
@@ -257,7 +276,7 @@ struct AssetSearchView: View {
         guard !Task.isCancelled, generation == token, term == submitted else { return }
         results = found
         submittedQuery = submitted
-        selection = found.first?.identity
+        selection = displayed.first?.identity
         isLoading = false
       } catch {
         guard !Task.isCancelled, generation == token else { return }
@@ -287,6 +306,8 @@ private struct AssetSearchResultRow: View {
   let asset: Asset
   let selected: Bool
   let watched: Bool
+  let showsMarketStatus: Bool
+  let isNative: Bool
   let height: CGFloat
   let open: () -> Void
   @State private var hovered = false
@@ -298,15 +319,21 @@ private struct AssetSearchResultRow: View {
         VStack(alignment: .leading, spacing: 3) {
           HStack(spacing: 6) {
             Text(asset.symbol).font(AppTypography.calloutMedium)
-            Text(asset.name).font(AppTypography.callout).foregroundStyle(.secondary)
+            if !isNative || asset.name != asset.symbol {
+              Text(asset.name).font(AppTypography.callout).foregroundStyle(.secondary)
+            }
           }.lineLimit(1)
           HStack(spacing: 5) {
-            Text(asset.shortAddress).monospacedDigit()
-            if !asset.hasChart {
+            if isNative {
+              Text("Native token")
+            } else {
+              Text(asset.shortAddress).monospacedDigit()
+            }
+            if showsMarketStatus && !asset.hasChart {
               Text(asset.marketResolved == true || asset.marketNetwork == nil
                 ? "· Chart unavailable" : "· Market details on open")
             }
-            if asset.marketQuotes == false { Text("· Quotes unavailable") }
+            if showsMarketStatus && asset.marketQuotes == false { Text("· Quotes unavailable") }
           }
           .font(AppTypography.caption).foregroundStyle(.secondary).lineLimit(1)
         }
@@ -335,6 +362,6 @@ private struct AssetSearchResultRow: View {
     .onHover { hovered = $0 }
     .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityHint(watched ? "On your watchlist" : "")
-    .help(asset.id)
+    .help(isNative ? "Native \(asset.symbol) on \(asset.network)" : asset.id)
   }
 }

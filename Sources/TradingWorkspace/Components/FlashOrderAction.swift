@@ -139,57 +139,61 @@ private struct FlashOrderConfirmation: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { clock in
-      VStack(alignment: .leading, spacing: 13) {
-        Text(title).font(AppTypography.title2Semibold)
-        LabeledContent("Funding wallet", value: "\(wallet.label) · \(account.shortAddress)")
-        LabeledContent("Asset", value: "\(asset.symbol) · \(asset.network)")
-        LabeledContent("Maximum spend", value: "\(request.amount) \(spendSymbol)")
-        LabeledContent("Wallet balance", value: "\(PortfolioFormat.quantity(review.availableAmount)) \(review.solanaSetup?.setup.wrap == true ? "SOL" : spendSymbol)")
-        if let price = request.limitPriceUsd ?? request.triggerPriceUsd {
-          LabeledContent(isStop ? "Trigger price" : "Limit price", value: "$\(price) / \(asset.symbol)")
+      ConfirmationSheet(
+        title: review.approval != nil ? "Review token approval" : review.solanaSetup != nil ? "Review token setup" : title,
+        subtitle: "\(asset.symbol) · \(asset.network) · Definitive Flash",
+        icon: review.approval != nil || review.solanaSetup != nil ? "checkmark.shield" : "scope",
+        busy: working, dismiss: { dismiss() }
+      ) {
+        ConfirmationDetails {
+          HStack(alignment: .top, spacing: 14) {
+            ConfirmationMetric("Maximum spend", "\(request.amount) \(spendSymbol)")
+            if let price = request.limitPriceUsd ?? request.triggerPriceUsd {
+              ConfirmationMetric(isStop ? "Trigger price" : "Limit price", "$\(price) / \(asset.symbol)")
+            }
+          }
         }
-        LabeledContent("Estimated receive", value: "\(PortfolioFormat.quantity(review.receiveAmount)) \(receiveSymbol)")
-        LabeledContent("Estimated fee", value: PortfolioFormat.currency(review.feeUsd))
-        LabeledContent("Order expires", value: review.signPlan.orderExpiry.formatted(date: .abbreviated, time: .shortened))
+        ConfirmationDetails {
+          ConfirmationRow("Funding wallet", "\(wallet.label) · \(account.shortAddress)")
+          ConfirmationRow("Wallet balance",
+            "\(PortfolioFormat.quantity(review.availableAmount)) \(review.solanaSetup?.setup.wrap == true ? "SOL" : spendSymbol)")
+          ConfirmationRow("Estimated receive", "\(PortfolioFormat.quantity(review.receiveAmount)) \(receiveSymbol)")
+          ConfirmationRow("Estimated fee", PortfolioFormat.currency(review.feeUsd))
+          ConfirmationRow("Order expires", review.signPlan.orderExpiry.formatted(date: .abbreviated, time: .shortened))
+        }
         if let approval = review.approval {
-          Divider()
-          LabeledContent("Authorize for Flash", value: "\(request.amount) \(spendSymbol)")
-          LabeledContent("Spender", value: approval.spender)
-            .font(.system(size: 10, design: .monospaced)).textSelection(.enabled)
-          LabeledContent("Approval gas", value: "\(approval.feeNative) \(approval.feeSymbol)")
+          ConfirmationDetails {
+            ConfirmationRow("Authorize for Flash", "\(request.amount) \(spendSymbol)")
+            ConfirmationAddress("Spender", approval.spender)
+            ConfirmationRow("Approval gas", "\(approval.feeNative) \(approval.feeSymbol)")
+          }
         }
         if let setup = review.solanaSetup {
-          Divider()
-          if setup.setup.wrap {
-            LabeledContent("Wrap into wSOL", value: "\(request.amount) SOL")
+          ConfirmationDetails {
+            if setup.setup.wrap {
+              ConfirmationRow("Wrap into wSOL", "\(request.amount) SOL")
+            }
+            if setup.newAccounts > 0 {
+              ConfirmationRow("New token accounts", String(setup.newAccounts))
+              ConfirmationRow("Account rent", setup.rentSOL)
+            }
+            if setup.setup.delegate {
+              ConfirmationRow("Delegate to Flash", "\(request.amount) \(spendSymbol)")
+            }
+            ConfirmationRow("Setup network fee", setup.feeSOL)
           }
-          if setup.newAccounts > 0 {
-            LabeledContent("New token accounts", value: String(setup.newAccounts))
-            LabeledContent("Account rent", value: setup.rentSOL)
-          }
-          if setup.setup.delegate {
-            LabeledContent("Delegate to Flash", value: "\(request.amount) \(spendSymbol)")
-          }
-          LabeledContent("Setup network fee", value: setup.feeSOL)
         }
-        Text(note)
-          .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        ConfirmationNote(text: note)
         if let issue {
-          Text(issue).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+          ConfirmationNote(text: issue, warning: true)
         } else if review.signPlan.expiry <= clock.date {
-          Text("This review expired. Close it and get a fresh quote.").foregroundStyle(.orange)
+          ConfirmationNote(text: "This review expired. Open a fresh review.", warning: true)
         }
-        HStack {
-          Button("Back") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working)
-          Spacer()
-          Button(working ? "Submitting…" : confirmTitle, action: submit)
-            .buttonStyle(.borderedProminent)
-            .disabled(working || attempted || review.signPlan.expiry <= clock.date || walletStore.submitting)
-        }
+      } actions: {
+        ConfirmationButton(title: working ? "Submitting…" : confirmTitle, action: submit)
+          .disabled(working || attempted || review.signPlan.expiry <= clock.date || walletStore.submitting)
       }
-      .padding(20).frame(width: 460).font(AppTypography.callout)
     }
-    .interactiveDismissDisabled(working)
   }
 
   private func submit() {

@@ -4,7 +4,6 @@ import SwiftUI
 struct EVMMarketQuoteView: View {
   let asset: Asset
   @Binding var trade: TradeDraft
-  let openRoutes: () -> Void
   @Environment(WalletStore.self) private var walletStore: WalletStore?
   @Environment(PortfolioStore.self) private var portfolio: PortfolioStore?
   @State private var fundingWalletID: UUID?
@@ -141,8 +140,6 @@ struct EVMMarketQuoteView: View {
             Text(error).font(AppTypography.caption).foregroundStyle(.orange).fixedSize(
               horizontal: false, vertical: true)
           }
-          Button("Cross-chain & advanced…", action: openRoutes)
-            .buttonStyle(.link).font(AppTypography.caption)
         }.padding(12)
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {

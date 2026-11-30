@@ -13,6 +13,33 @@ const SPL_TOKEN: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const SPL_TOKEN_2022: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const WRAPPED_SOL: &str = "So11111111111111111111111111111111111111112";
 
+struct KnownEvmToken {
+    address: &'static str,
+    name: &'static str,
+    symbol: &'static str,
+    decimals: u8,
+}
+
+// tRig has no keyless way to discover every ERC-20 contract an EVM wallet holds.
+// On the chains below, we query only these known contracts through the chain RPC.
+const KNOWN_EVM_TOKENS: &[(u64, &[KnownEvmToken])] = &[(
+    8453, // Base
+    &[
+        KnownEvmToken {
+            address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+            name: "USD Coin",
+            symbol: "USDC",
+            decimals: 6,
+        },
+        KnownEvmToken {
+            address: "0x4200000000000000000000000000000000000006",
+            name: "Wrapped Ether",
+            symbol: "WETH",
+            decimals: 18,
+        },
+    ],
+)];
+
 #[derive(Deserialize)]
 pub struct HoldingsQuery {
     chain: String,
@@ -57,9 +84,14 @@ pub async fn holdings(
 
     let mut warnings = Vec::new();
     let mut tokens = Vec::new();
+    let known_tokens = KNOWN_EVM_TOKENS
+        .iter()
+        .find_map(|(id, tokens)| (*id == entry.id).then_some(*tokens))
+        .unwrap_or_default();
     let rpc = wallet::Rpc::for_chain(&chain).await;
     let mut native_read = false;
     let mut token_read = false;
+    let mut known_reads = 0;
     if let Ok(rpc) = &rpc {
         let valid_rpc = chain.vm != "evm" || rpc.verify_evm(&chain).await.is_ok();
         if valid_rpc {
@@ -90,7 +122,32 @@ pub async fn holdings(
                     warnings.push("Some SPL balances could not be loaded on Solana.".into());
                 }
                 tokens.extend(solana_tokens(classic.into_iter().chain(extended)));
-                enrich_solana(&state, &mut tokens).await;
+                enrich_tokens(&state, entry, &mut tokens).await;
+            } else if !known_tokens.is_empty() {
+                for token in known_tokens {
+                    let Ok(amount) =
+                        wallet::erc20_balance(rpc, token.address, &query.address).await
+                    else {
+                        continue;
+                    };
+                    let Some(quantity) = amounts::units(&amount.to_string(), token.decimals) else {
+                        continue;
+                    };
+                    known_reads += 1;
+                    if amount != BigUint::ZERO {
+                        tokens.push(HoldingToken {
+                            address: Some(token.address.into()),
+                            market_mint: Some(token.address.into()),
+                            name: token.name.into(),
+                            symbol: token.symbol.into(),
+                            quantity,
+                            decimals: token.decimals,
+                            image_url: None,
+                            price_usd: None,
+                        });
+                    }
+                }
+                enrich_tokens(&state, entry, &mut tokens).await;
             }
         }
     }
@@ -100,7 +157,15 @@ pub async fn holdings(
             entry.display_name
         ));
     }
-    if chain.vm == "evm" {
+    if !known_tokens.is_empty() {
+        token_read = known_reads > 0;
+        if known_reads < known_tokens.len() {
+            warnings.push(format!(
+                "Some tracked token balances could not be loaded on {}.",
+                entry.display_name
+            ));
+        }
+    } else if chain.vm == "evm" {
         match explorer(entry.id) {
             Some(host) => {
                 let result = erc20_tokens(&state, host, &query.address).await;
@@ -190,7 +255,11 @@ fn solana_tokens(pages: impl IntoIterator<Item = Value>) -> Vec<HoldingToken> {
         .collect()
 }
 
-async fn enrich_solana(state: &AppState, tokens: &mut [HoldingToken]) {
+async fn enrich_tokens(
+    state: &AppState,
+    entry: &chain_registry::Entry,
+    tokens: &mut [HoldingToken],
+) {
     let mut token_rows: Vec<_> = tokens
         .iter_mut()
         .filter(|row| row.address.is_some())
@@ -202,7 +271,8 @@ async fn enrich_solana(state: &AppState, tokens: &mut [HoldingToken]) {
             .collect::<Vec<_>>()
             .join(",");
         let url = crate::execution::service::url(&format!(
-            "https://api.geckoterminal.com/api/v2/networks/solana/tokens/multi/{addresses}"
+            "https://api.geckoterminal.com/api/v2/networks/{}/tokens/multi/{addresses}",
+            entry.gecko_network
         ));
         let Ok(value) = provider_json(state, url).await else {
             return;
@@ -211,10 +281,18 @@ async fn enrich_solana(state: &AppState, tokens: &mut [HoldingToken]) {
             continue;
         };
         for row in rows {
-            let Some(attributes) = response_rows
-                .iter()
-                .map(|item| &item["attributes"])
-                .find(|attrs| attrs["address"].as_str() == row.address.as_deref())
+            let Some(attributes) =
+                response_rows
+                    .iter()
+                    .map(|item| &item["attributes"])
+                    .find(|attrs| {
+                        attrs["address"]
+                            .as_str()
+                            .zip(row.address.as_deref())
+                            .is_some_and(|(reported, address)| {
+                                amounts::same_address(&entry.vm_type, reported, address)
+                            })
+                    })
             else {
                 continue;
             };
@@ -240,7 +318,6 @@ fn explorer(id: u64) -> Option<&'static str> {
         4326 => "megaeth.blockscout.com",
         4663 => "robinhoodchain.blockscout.com",
         5042 => "explorer.arc.io",
-        8453 => "base.blockscout.com",
         42161 => "arbitrum.blockscout.com",
         57073 => "explorer.inkonchain.com",
         _ => return None,

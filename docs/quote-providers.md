@@ -7,8 +7,8 @@ cancellation and submission endpoints are not mounted.
 
 ## Native entry points
 
-In the Markets ticket, **Cross-chain & advanced quotes…** opens the quote-route
-composer. **Limit** changes the main ticket in place, retaining the selected
+**Wallet → Swap** opens the quote-route composer with the selected wallet.
+In Markets, **Limit** changes the main ticket in place, retaining the selected
 asset, side and amount. Its target price is synchronized with a draggable,
 unsaved Vela draft line; its inline quote uses automatic server routing.
 **TP/SL** selects Sell and opens two inline exit editors with independent token

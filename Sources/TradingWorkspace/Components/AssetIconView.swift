@@ -7,8 +7,11 @@ struct AssetIconView: View {
 
   private var bundledIcon: String? {
     switch asset.id {
-    case Asset.backpack.id: "backpack.png"
-    case Asset.solana.id: "solana.jpg"
+    case Asset.backpack.id: "Icons/backpack.png"
+    case Asset.solana.id, "11111111111111111111111111111111": "Icons/solana.jpg"
+    case SwapQuoteInput.usdc: "Icons/usdc.png"
+    case "0x0000000000000000000000000000000000000000" where asset.symbol == "ETH":
+      "Onboarding/weth.png"
     default: nil
     }
   }
@@ -16,7 +19,7 @@ struct AssetIconView: View {
   var body: some View {
     Group {
       if let bundledIcon,
-        let url = Bundle.main.resourceURL?.appendingPathComponent("Icons/\(bundledIcon)"),
+        let url = Bundle.main.resourceURL?.appendingPathComponent(bundledIcon),
         let image = NSImage(contentsOf: url)
       {
         Image(nsImage: image).resizable().scaledToFit()

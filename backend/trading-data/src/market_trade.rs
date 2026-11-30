@@ -1,5 +1,5 @@
 use crate::{
-    execution::types::{OrderType, Provider, QuoteRequest},
+    execution::types::{Fee, OrderType, Provider, QuoteRequest},
     lifi_trade, relay_trade, wallet, ApiError, AppState,
 };
 use axum::{
@@ -30,6 +30,8 @@ pub(crate) struct Review {
     pub amount: String,
     pub receive: String,
     pub minimum_receive: String,
+    pub fees: Vec<Fee>,
+    pub price_impact_percent: Option<String>,
     pub balance: Option<String>,
     pub fee: String,
     pub fee_symbol: String,
@@ -157,6 +159,7 @@ pub async fn status(
                 Query(relay_trade::StatusRequest {
                     request_id: input.request_id,
                     chain: input.chain,
+                    destination_chain: input.destination_chain,
                     transaction_id: input.transaction_id,
                     last_valid_block_height: input.last_valid_block_height,
                 }),

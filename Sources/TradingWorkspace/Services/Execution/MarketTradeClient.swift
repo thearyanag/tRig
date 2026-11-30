@@ -25,6 +25,8 @@ struct MarketTradePlan: Decodable, Sendable, Identifiable {
     let amount: String
     let receive: String
     let minimumReceive: String
+    let fees: [ExecutionFee]?
+    let priceImpactPercent: String?
     let balance: String?
     let fee: String
     let feeSymbol: String
@@ -72,6 +74,32 @@ struct MarketTradePlan: Decodable, Sendable, Identifiable {
     review = try values.decode(Review.self, forKey: .review)
     let details = try values.nestedContainer(keyedBy: Keys.self, forKey: .review)
     signing = try SigningPlan(operation: review.operation, decoder: details.superDecoder(forKey: .signingPlan))
+  }
+}
+
+extension WalletStore {
+  func executeMarketTrade(_ plan: MarketTradePlan, quote: ExecutionQuote,
+    wallet: TradingWallet, account: WalletAccount) async throws -> WalletTradeActivity {
+    let review = plan.review
+    let isBridge = quote.input.chain != quote.output.chain
+    let title = review.approve ? "Approve \(review.amount) \(quote.input.symbol)" :
+      "\(isBridge ? "Bridge" : "Swap") \(quote.input.symbol) to \(quote.output.symbol)"
+    let approvalPrefix = "\(account.identityAddress):\(quote.input.address.lowercased()):"
+    if review.approve, trades.entries.contains(where: {
+      [.relayApproval, .lifiApproval].contains($0.details.provider) && $0.details.chain == quote.input.chain
+        && $0.details.requestID.hasPrefix(approvalPrefix) && $0.status == .pending
+    }) {
+      throw WalletFailure("An approval for this token is pending. Check Activity before trying again.")
+    }
+    return try await performTradeStep(
+      operation: review.operation, plan: plan.signing, wallet: wallet, account: account,
+      activity: WalletTradeDetails(
+        provider: review.activityProvider, title: title, chain: quote.input.chain,
+        requestID: review.requestId, expiresAt: review.expiry,
+        lastValidBlockHeight: review.lastValidBlockHeight, destinationChain: quote.output.chain)
+    ) { signed in
+      try await MarketTradeClient().submit(signed, plan: plan)
+    }
   }
 }
 

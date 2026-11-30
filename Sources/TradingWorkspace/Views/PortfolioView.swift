@@ -60,7 +60,7 @@ struct PortfolioView: View {
             connectedAccountsOnly: scope == .all && store.walletCount > 0 && !(snapshot?.history.isEmpty ?? true))
           Divider()
           PortfolioHoldingsView(
-            snapshot: snapshot, loading: refreshing, connected: connected, walletScope: scope == .wallet,
+            snapshot: snapshot, loading: refreshing, connected: connected, scope: scope,
             open: openHolding
           )
           .frame(maxHeight: .infinity)

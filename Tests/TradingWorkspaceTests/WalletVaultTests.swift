@@ -63,6 +63,45 @@ import Testing
   #expect(try vault.open(record, using: key).value == secret.value)
 }
 
+@MainActor
+@Test func walletSessionUnlockSurvivesPopoverDismissalButHonorsLock() async throws {
+  let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let vault = WalletVault(url: dir.appending(path: "vault.json"), service: "trig-test")
+  let key = SymmetricKey(size: .bits256)
+  let wallet = TradingWallet(id: UUID(), label: "Test",
+    accounts: [.init(family: .solana, address: "SyntheticAddress")], source: .phrase)
+  let secret = WalletSecret(kind: .phrase, value: "Synthetic test phrase")
+  try vault.save([vault.seal(secret, wallet: wallet, using: key)])
+
+  let prompts = AsyncStream<Void>.makeStream()
+  defer { prompts.continuation.finish() }
+  let authorize = DispatchSemaphore(value: 0)
+  let store = WalletStore(vault: vault, accessKey: { _, _, _ in
+    prompts.continuation.yield()
+    guard authorize.wait(timeout: .now() + 5) == .success else {
+      throw WalletFailure("Test authorization timed out.")
+    }
+    return key
+  })
+  var authentication = prompts.stream.makeAsyncIterator()
+
+  let popover = Task { try await store.unlockSession() }
+  _ = await authentication.next()
+  popover.cancel()
+  authorize.signal()
+  try await popover.value
+  #expect(store.isUnlocked)
+
+  store.lock()
+  let retry = Task { try await store.unlockSession() }
+  _ = await authentication.next()
+  store.lock()
+  authorize.signal()
+  await #expect(throws: CancellationError.self) { try await retry.value }
+  #expect(!store.isUnlocked)
+}
+
 @Test func walletVaultAuthenticatesAccountMetadataAndRejectsOtherKeys() throws {
   let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: dir) }
@@ -82,6 +121,38 @@ import Testing
     id: wallet.id, label: wallet.label, accounts: [.init(family: .solana, address: "OtherAddress")],
     source: .phrase), encryptedSecret: stored.encryptedSecret)
   #expect(throws: CryptoKitError.self) { try vault.open(tampered, using: key) }
+}
+
+@MainActor
+@Test func walletRestoredIntoAnEmptyVaultRelocksOnSleepAndSessionExpiry() async throws {
+  let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: directory) }
+  let vault = WalletVault(url: directory.appending(path: "vault.json"), service: "trig-test")
+  let key = SymmetricKey(size: .bits256)
+  let backup = WalletSecret(kind: .phrase, value: "Synthetic test recovery phrase")
+  let accounts = [WalletAccount(family: .solana, address: "SyntheticSolanaAddress"),
+    WalletAccount(family: .evm, address: "0xSyntheticEVMAddress")]
+  let setup = WalletStore(vault: vault, accessKey: { _, _, _ in key })
+  #expect(setup.wallets.isEmpty)
+  _ = try await setup.add(backup, accounts: accounts)
+
+  let restored = WalletStore(vault: vault, unlockDuration: 0.25, accessKey: { _, _, _ in key })
+  #expect(restored.wallets.first?.accounts == accounts)
+  #expect(!restored.isUnlocked)
+  let observing = Task { await restored.observeLocks() }
+  defer { observing.cancel() }
+  try await restored.unlock()
+  #expect(restored.isUnlocked)
+  NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil)
+  #expect(!restored.isUnlocked)
+
+  try await restored.unlock()
+  #expect(restored.isUnlocked)
+  let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+  while restored.isUnlocked && ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(!restored.isUnlocked)
 }
 
 @Test func walletTransferAmountKeepsExactChainPrecision() {

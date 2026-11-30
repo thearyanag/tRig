@@ -74,7 +74,7 @@ price/minimum/impact/fee summary. Token menus switch the USDC/selected-asset pai
 changing sides clears the input amount. Reversing a matching fresh quote carries
 its receive amount into the new input token; reversing without one clears it.
 USD captions use the displayed reference market price and are approximate.
-**Cross-chain & advanced…** opens the route composer for Jupiter, Relay and
+**Wallet → Swap** opens the route composer for Jupiter, Relay, LI.FI and
 Definitive Flash. **Limit** adds a draggable draft-price line to Vela. **TP/SL**
 gives each exit its own target price, quantity, and chart line. Solana conditionals
 use Jupiter Trigger V2 with automatic wallet sign-in after unlock. The review

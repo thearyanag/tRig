@@ -73,15 +73,27 @@ struct FlashOrdersView: View {
       }
     }
     .onChange(of: family) { _, _ in fundingWalletID = nil }
-    .confirmationDialog(
-      "Cancel order?", isPresented: Binding(
-        get: { requestedCancel != nil },
-        set: { if !$0 { requestedCancel = nil } }),
-      titleVisibility: .visible, presenting: requestedCancel
-    ) { order in
-      Button("Cancel \(order.typeLabel) order", role: .destructive) { cancel(order) }
-    } message: { order in
-      Text("\(order.asset) on \(order.chain) · \(order.quantity) \(order.spendAsset)")
+    .sheet(item: $requestedCancel) { order in
+      ConfirmationSheet(title: "Cancel \(order.typeLabel.lowercased()) order",
+        subtitle: "\(order.asset) · \(PortfolioFormat.chainName(order.chain)) · Definitive Flash",
+        icon: "xmark.circle", dismissTitle: "Keep order", dismiss: { requestedCancel = nil }
+      ) {
+        ConfirmationDetails {
+          ConfirmationMetric(order.side == "buy" ? "Spend amount" : "Sell amount", "\(order.quantity) \(order.spendAsset)")
+          if let price = order.price {
+            ConfirmationRow(order.orderType == "limit" ? "Limit price" : "Trigger price", "$\(price)")
+          }
+          if let funding {
+            ConfirmationRow("Funding wallet", "\(funding.wallet.label) · \(funding.account.shortAddress)")
+          }
+        }
+        ConfirmationNote(text: "Once the cancellation takes effect, Flash stops filling this order.")
+      } actions: {
+        ConfirmationButton(title: "Cancel order", role: .destructive) {
+          requestedCancel = nil
+          cancel(order)
+        }
+      }
     }
   }
 

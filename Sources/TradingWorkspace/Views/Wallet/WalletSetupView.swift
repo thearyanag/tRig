@@ -35,7 +35,7 @@ struct WalletSetupView: View {
       case .phrase, .key: importForm
       case .preview: preview
       }
-      if let error { Text(error).font(AppTypography.caption).foregroundStyle(.orange) }
+      if let error { ConfirmationNote(text: error, warning: true) }
     }
     .padding(18)
     .frame(width: 390)
@@ -112,9 +112,8 @@ struct WalletSetupView: View {
 
   private var verify: some View {
     VStack(alignment: .leading, spacing: 10) {
-      header("Verify your backup")
-      Text("Enter the requested words from your backup.")
-        .font(AppTypography.callout).foregroundStyle(.secondary)
+      ConfirmationHeading(title: "Verify your backup", subtitle: "Enter the requested recovery words.",
+        icon: "checkmark.shield")
       ForEach(challenges, id: \.self) { i in
         VStack(alignment: .leading, spacing: 5) {
           Text("Word \(i + 1)").font(AppTypography.caption).foregroundStyle(.secondary)
@@ -179,19 +178,22 @@ struct WalletSetupView: View {
   }
 
   private var preview: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      header("Confirm wallet import")
-      Text("Check that these match your existing accounts.")
-        .font(AppTypography.callout).foregroundStyle(.secondary)
-      ForEach(accounts) { account in
-        VStack(alignment: .leading, spacing: 5) {
-          Text(account.family.title).font(AppTypography.caption).foregroundStyle(.secondary)
-          Text(verbatim: account.address).font(.system(size: 10, design: .monospaced))
-            .textSelection(.enabled)
+    VStack(alignment: .leading, spacing: 12) {
+      ConfirmationHeading(title: "Confirm wallet import", subtitle: "Check these addresses against your existing accounts.",
+        icon: "wallet.bifold")
+      ConfirmationDetails {
+        ForEach(accounts) { account in
+          ConfirmationAddress(account.family.title, account.address)
         }
-        .walletCard(padding: 10)
       }
-      footer(back: { secret = nil; accounts = []; step = importStep }, action: "Confirm import") { save() }
+      ConfirmationActions(dismissTitle: "Back", busy: busy, dismiss: {
+        error = nil
+        secret = nil
+        accounts = []
+        step = importStep
+      }) {
+        ConfirmationButton(title: busy ? "Importing…" : "Confirm import", action: save).disabled(busy)
+      }
     }
   }
 

@@ -3,7 +3,7 @@ import SwiftUI
 struct WorkspaceTopBar: View {
   @Binding var showSidebar: Bool
   @Binding var section: WorkspaceSection
-  let marketNetwork: String
+  let marketAsset: Asset
   let openSearch: () -> Void
   @Environment(\.openWorkspaceSettings) private var openSettings
 
@@ -62,7 +62,7 @@ struct WorkspaceTopBar: View {
       .buttonStyle(TerminalControlStyle(glass: .init(cornerRadius: 17)))
       .accessibilityLabel("Search assets or paste a contract address")
       Spacer(minLength: 8)
-      WalletControl(marketNetwork: marketNetwork)
+      WalletControl(marketAsset: marketAsset)
       Button { openSettings(nil) } label: {
         Image(systemName: "gearshape")
           .frame(width: 30, height: 30).terminalGlass(.init(cornerRadius: 15))

@@ -28,7 +28,8 @@ struct Asset: Identifiable, Hashable, Codable, Sendable {
   var identity: String { chainID + ":" + (isSolana ? id : id.lowercased()) }
   var marketKey: String { identity + ":" + (isSolana ? pool : pool.lowercased()) }
   var hasChart: Bool { !pool.isEmpty && (isSolana || marketNetwork != nil) }
-  var supportsConditions: Bool { conditionalQuotes ?? isSolana }
+  // Saved Solana assets may carry the obsolete Flash availability flag.
+  var supportsConditions: Bool { isSolana || conditionalQuotes == true }
   var settlement: MarketCurrency? {
     if isSolana { return .usdc }
     return quoteToken

@@ -6,42 +6,25 @@ struct TradeReviewView: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 22) {
-      VStack(alignment: .leading, spacing: 6) {
-        Text("Review \(preview.side.rawValue.lowercased()) · \(asset.symbol)")
-          .font(AppTypography.title2Semibold)
-        Text("Sample trade preview").foregroundStyle(.secondary)
-      }
-      VStack(spacing: 14) {
-        row("You pay", amount: preview.payAmount, symbol: preview.paySymbol)
-        row("Estimated receive", amount: preview.receiveAmount, symbol: preview.receiveSymbol)
-        row("Minimum receive", amount: preview.minimumReceive, symbol: preview.receiveSymbol)
-        row("Sample fee", amount: preview.feeUSDC, symbol: "USDC")
-        HStack {
-          Text("Slippage").foregroundStyle(.secondary)
-          Spacer()
-          Text(preview.slippage.rawValue)
+    ConfirmationSheet(title: "Preview \(preview.side.rawValue.lowercased()) · \(asset.symbol)",
+      subtitle: "Sample trade", icon: "arrow.left.arrow.right", dismissTitle: "Close", dismiss: { dismiss() }
+    ) {
+      ConfirmationDetails {
+        HStack(alignment: .top, spacing: 14) {
+          ConfirmationMetric("You pay", amount(preview.payAmount, preview.paySymbol))
+          ConfirmationMetric("Estimated receive", amount(preview.receiveAmount, preview.receiveSymbol))
         }
       }
-      Divider()
-      Text(
-        "This is a local UI estimate. Balances and fees are sample values. Network costs, routing and price impact are not included. No wallet is connected and no order will be placed."
-      )
-      .font(AppTypography.callout).foregroundStyle(.secondary)
-      HStack {
-        Spacer()
-        Button("Back to ticket") { dismiss() }
-          .buttonStyle(.borderedProminent).keyboardShortcut(.cancelAction)
+      ConfirmationDetails {
+        ConfirmationRow("Minimum receive", amount(preview.minimumReceive, preview.receiveSymbol))
+        ConfirmationRow("Sample fee", amount(preview.feeUSDC, "USDC"))
+        ConfirmationRow("Slippage", preview.slippage.rawValue)
       }
-    }
-    .font(AppTypography.body)
-    .padding(28).frame(width: 440)
+      ConfirmationNote(text: "Sample balances and fees. This preview excludes routing, network costs, and price impact.")
+    } actions: {}
   }
-  private func row(_ title: String, amount: Decimal, symbol: String) -> some View {
-    HStack(alignment: .firstTextBaseline) {
-      Text(title).foregroundStyle(.secondary)
-      Spacer()
-      Text("\(DisplayFormat.number(amount)) \(symbol)").monospacedDigit()
-    }
+
+  private func amount(_ value: Decimal, _ symbol: String) -> String {
+    "\(DisplayFormat.number(value)) \(symbol)"
   }
 }

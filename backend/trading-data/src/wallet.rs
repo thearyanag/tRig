@@ -302,6 +302,18 @@ fn uint256_word(result: &Value) -> Result<BigUint> {
     rpc_number(result)
 }
 
+pub(crate) async fn erc20_balance(rpc: &Rpc, token: &str, owner: &str) -> Result<BigUint> {
+    let account = evm_address(owner).map_err(bad)?;
+    let balance = rpc
+        .call(
+            "eth_call",
+            json!([{"to": token,
+                "data": format!("0x70a08231{:0>64}", hex::encode(account))}, "latest"]),
+        )
+        .await?;
+    uint256_word(&balance)
+}
+
 async fn prepare_evm(
     rpc: &Rpc,
     chain: &Chain,
@@ -328,21 +340,13 @@ async fn prepare_evm(
     let amount =
         BigUint::parse_bytes(amount_atomic.as_bytes(), 10).ok_or_else(|| bad("Invalid amount."))?;
     let transaction = if let Some(token) = token_address {
-        let account = evm_address(&intent.from).map_err(bad)?;
+        if erc20_balance(rpc, token, &intent.from).await? < amount {
+            return Err(bad("Insufficient token balance. Enter a smaller amount."));
+        }
         let data = erc20_transfer_data(&recipient, &amount.to_bytes_be()).map_err(bad)?;
         let transaction = json!({"from":intent.from,"to":token,"value":"0x0",
             "data": format!("0x{}", hex::encode(data))});
-        let (balance, result) = tokio::try_join!(
-            rpc.call(
-                "eth_call",
-                json!([{"to": token,
-                "data": format!("0x70a08231{:0>64}", hex::encode(account))}, "latest"])
-            ),
-            rpc.call("eth_call", json!([transaction, "latest"])),
-        )?;
-        if uint256_word(&balance)? < amount {
-            return Err(bad("The token balance does not cover this transfer."));
-        }
+        let result = rpc.call("eth_call", json!([transaction, "latest"])).await?;
         // Some widely used tokens predate the Boolean return convention.
         if result.as_str() != Some("0x") && uint256_word(&result)? != BigUint::from(1u8) {
             return Err(bad("The token contract rejected this transfer."));
@@ -725,7 +729,7 @@ pub struct SubmissionReceipt {
     transaction_id: String,
 }
 
-fn valid_id(chain: &Chain, value: &str) -> bool {
+pub(crate) fn valid_id(chain: &Chain, value: &str) -> bool {
     if chain.vm == "evm" {
         value.len() == 66
             && value.starts_with("0x")

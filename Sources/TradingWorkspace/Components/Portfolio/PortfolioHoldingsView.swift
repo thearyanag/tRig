@@ -5,7 +5,7 @@ struct PortfolioHoldingsView: View {
   let snapshot: PortfolioSnapshot?
   let loading: Bool
   let connected: Bool
-  var walletScope = false
+  let scope: PortfolioScope
   let open: (PortfolioHolding) -> Void
   @Environment(\.openWorkspaceSettings) private var openSettings
   @State private var search = ""
@@ -14,6 +14,7 @@ struct PortfolioHoldingsView: View {
   @State private var expanded: Set<String> = []
   @State private var selected: String?
   @FocusState private var tableFocused: Bool
+  private var walletScope: Bool { scope == .wallet }
   private var rows: [PortfolioHolding] {
     (snapshot?.holdings ?? []).filter { row in
       let matches =
@@ -33,76 +34,96 @@ struct PortfolioHoldingsView: View {
       return sort == .valueAscending ? left! < right! : left! > right!
     }
   }
+  private let columnHeight: CGFloat = 36
   private let weights: [CGFloat] = [0.21, 0.13, 0.12, 0.105, 0.12, 0.105, 0.12, 0.09]
 
   var body: some View {
+    let visibleRows = rows
     VStack(spacing: 0) {
       toolbar
       Divider()
       GeometryReader { geometry in
         let width = max(940, geometry.size.width)
-        let inner = width - 48
-        ScrollView([.horizontal, .vertical]) {
-          LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-            Section {
-              ForEach(rows) { row in
-                holdingRow(row, width: inner)
-                if expanded.contains(row.id) {
-                  ForEach(row.lots) { lot in lotRow(lot, width: inner) }
-                }
-              }
-            } header: {
-              columns(width: inner)
+        if visibleRows.isEmpty {
+          VStack(spacing: 0) {
+            ScrollView(.horizontal) {
+              columns(width: width - 48)
             }
+            .frame(height: columnHeight)
+            emptyState
           }
-          .frame(width: width, alignment: .topLeading)
-        }
-        .focusable().focused($tableFocused).focusEffectDisabled()
-        .onKeyPress(.downArrow) {
-          move(1)
-          return .handled
-        }
-        .onKeyPress(.upArrow) {
-          move(-1)
-          return .handled
-        }
-        .onKeyPress(.return) {
-          if let row = rows.first(where: { $0.id == selected }), row.marketMint != nil { open(row) }
-          return .handled
-        }
-        .overlay {
-          if rows.isEmpty {
-            VStack(spacing: 10) {
-              if loading {
-                ProgressView().controlSize(.small)
-              } else {
-                Image(systemName: connected ? "tray" : "link").font(.title2).foregroundStyle(
-                  .secondary)
-              }
-              Text(emptyTitle).font(AppTypography.font(size: 16, weight: .semibold))
-              Text(emptyMessage).font(AppTypography.font(size: 14)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-              if !connected && !walletScope {
-                Button("Open Settings") { openSettings(.connections) }.buttonStyle(.bordered)
-              }
-            }
-            .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
-          }
+        } else {
+          holdingsTable(visibleRows, width: width)
         }
       }
       HStack {
-        Text("Showing \(rows.count) of \(snapshot?.holdings.count ?? 0) assets")
+        Text("Showing \(visibleRows.count) of \(snapshot?.holdings.count ?? 0) assets")
         Spacer()
         Text("Read only")
       }
       .font(AppTypography.font(size: 12)).foregroundStyle(.secondary)
       .padding(.horizontal, 24).frame(height: 28)
     }
-    .onChange(of: snapshot?.scope) { _, _ in
+    .onChange(of: scope) { _, _ in
       selected = nil
       expanded = []
     }
   }
+
+  private func holdingsTable(_ visibleRows: [PortfolioHolding], width: CGFloat) -> some View {
+    let inner = width - 48
+    return ScrollView([.horizontal, .vertical]) {
+      LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+        Section {
+          ForEach(visibleRows) { row in
+            holdingRow(row, width: inner)
+            if expanded.contains(row.id) {
+              ForEach(row.lots) { lot in lotRow(lot, width: inner) }
+            }
+          }
+        } header: {
+          columns(width: inner)
+        }
+      }
+      .frame(width: width, alignment: .topLeading)
+    }
+    .defaultScrollAnchor(.topLeading)
+    // A shorter account list must start with a fresh scroll position.
+    .id(scope)
+    .focusable().focused($tableFocused).focusEffectDisabled()
+    .onKeyPress(.downArrow) {
+      move(1)
+      return .handled
+    }
+    .onKeyPress(.upArrow) {
+      move(-1)
+      return .handled
+    }
+    .onKeyPress(.return) {
+      if let row = visibleRows.first(where: { $0.id == selected }), row.marketMint != nil {
+        open(row)
+      }
+      return .handled
+    }
+  }
+
+  private var emptyState: some View {
+    VStack(spacing: 10) {
+      if loading {
+        ProgressView().controlSize(.small)
+      } else {
+        Image(systemName: connected ? "tray" : "link").font(.title2).foregroundStyle(.secondary)
+      }
+      Text(emptyTitle).font(AppTypography.font(size: 16, weight: .semibold))
+      Text(emptyMessage).font(AppTypography.font(size: 14)).foregroundStyle(.secondary)
+        .multilineTextAlignment(.center)
+      if !connected && !walletScope {
+        Button("Open Settings") { openSettings(.connections) }.buttonStyle(.bordered)
+      }
+    }
+    .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+  }
+
   private var toolbar: some View {
     HStack(spacing: 16) {
       Text("Holdings").font(AppTypography.font(size: 17, weight: .semibold))
@@ -144,7 +165,7 @@ struct PortfolioHoldingsView: View {
       }
     }
     .font(AppTypography.font(size: 12)).foregroundStyle(.secondary)
-    .padding(.horizontal, 24).frame(height: 36)
+    .padding(.horizontal, 24).frame(height: columnHeight)
     .background(TerminalStyle.canvas)
     .overlay(alignment: .bottom) { Divider().padding(.horizontal, 24) }
   }

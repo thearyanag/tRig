@@ -14,9 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use tokio::sync::Mutex;
-use trig_wallet_swap_policy::{
-    self as policy, Terms,
-};
+use trig_wallet_swap_policy::{self as policy, Terms};
 
 #[derive(Default)]
 pub struct Plans(Mutex<HashMap<String, Prepared>>);
@@ -77,7 +75,6 @@ fn from_order(order: &Value, input: &Prepare, amount: u64) -> Result<Prepared, A
         || order["outputMint"] != input.output_mint
         || order["swapMode"] != "ExactIn"
         || order_quantity(order, "inAmount")? != amount
-        || order_quantity(order, "slippageBps")? != u64::from(input.slippage_bps)
     {
         return Err(malformed());
     }
@@ -93,6 +90,18 @@ fn from_order(order: &Value, input: &Prepare, amount: u64) -> Result<Prepared, A
         .ok_or_else(malformed)?;
     let min = order_quantity(order, "otherAmountThreshold")?;
     let out = order_quantity(order, "outAmount")?;
+    if min == 0
+        || min > out
+        || !quotes::order_slippage_matches(
+            order["router"].as_str(),
+            order_quantity(order, "slippageBps")?,
+            input.slippage_bps,
+            min,
+            out,
+        )
+    {
+        return Err(malformed());
+    }
     let fee_bps = order_quantity(order, "feeBps")?;
     let block_height = order_quantity(order, "lastValidBlockHeight")?;
     let fee = order_quantity(order, "signatureFeeLamports")?
@@ -211,7 +220,8 @@ pub async fn submit(
         .await
         .map_err(provider_error)?;
     let confirmed = result["signature"] == input.transaction_id
-        && result["status"] == "Success" && result["code"] == 0;
+        && result["status"] == "Success"
+        && result["code"] == 0;
     Ok(Json(
         json!({"status": if confirmed { "confirmed" } else { "pending" }}),
     ))
@@ -278,7 +288,7 @@ mod tests {
             in_amount: "1000000000".into(),
             slippage_bps: 50,
         };
-        let value = json!({"taker": request.wallet, "inputMint": request.input_mint,
+        let mut value = json!({"taker": request.wallet, "inputMint": request.input_mint,
             "outputMint": request.output_mint, "swapMode":"ExactIn", "inAmount": request.in_amount,
             "slippageBps":50,"router":"new-jupiter-router", "requestId":"new-route",
             "otherAmountThreshold":"9000000","outAmount":"10000000","feeBps":120,
@@ -287,5 +297,11 @@ mod tests {
         let plan = from_order(&value, &request, 1000000000).unwrap();
         assert_eq!(plan.transaction, "AQ==");
         assert_eq!(plan.terms.max_network_cost, "60005000");
+        value["router"] = json!("jupiterz");
+        value["slippageBps"] = json!(0);
+        assert!(from_order(&value, &request, 1000000000).is_err());
+        value["otherAmountThreshold"] = value["outAmount"].clone();
+        let fixed_price = from_order(&value, &request, 1000000000).unwrap();
+        assert_eq!(fixed_price.terms.minimum_out, fixed_price.out_amount);
     }
 }

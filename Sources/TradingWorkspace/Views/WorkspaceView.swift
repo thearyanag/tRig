@@ -49,7 +49,7 @@ struct WorkspaceView: View {
     VStack(spacing: 0) {
       WorkspaceTopBar(
         showSidebar: $showSidebar, section: sectionBinding,
-        marketNetwork: workspace.selectedAsset.chainID, openSearch: { showSearch = true })
+        marketAsset: workspace.selectedAsset, openSearch: { showSearch = true })
       if section == .portfolio {
         PortfolioView(
           store: portfolio, showSidebar: showSidebar, workspace: workspace,

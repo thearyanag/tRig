@@ -34,60 +34,52 @@ struct JupiterTriggerWithdrawalReview: View {
 
   var body: some View {
     TimelineView(.periodic(from: .now, by: 1)) { clock in
-      VStack(alignment: .leading, spacing: 14) {
-        Text("Withdraw from Jupiter").font(AppTypography.title2Semibold)
+      ConfirmationSheet(title: submitted == nil ? "Withdraw from Jupiter" : "Withdrawal activity",
+        subtitle: "Solana · Jupiter Trigger", icon: "arrow.down.to.line",
+        dismissTitle: submitted == nil ? "Cancel" : "Done", busy: submitting, dismiss: { dismiss() }
+      ) {
         if let submitted {
           let latest = walletStore.trades.entries.first { $0.id == submitted.id } ?? submitted
-          LabeledContent("Status", value: latest.status.label)
-          if latest.status == .pending {
-            Text("Check Wallet Activity for confirmation before trying again.")
-              .foregroundStyle(.secondary)
+          ConfirmationDetails {
+            ConfirmationRow("Status", latest.status.label)
+            ConfirmationAddress("Transaction ID", submitted.transactionID)
           }
-          Text(verbatim: submitted.transactionID).monospaced().font(AppTypography.caption)
-            .textSelection(.enabled)
+          if latest.status == .pending {
+            ConfirmationNote(text: "Check Wallet Activity for confirmation before trying again.")
+          }
         } else {
           withdrawalDetails
           if clock.date >= plan.signingPlan.expiry {
-            Text("Review expired. Reopen the withdrawal from Orders.")
-              .foregroundStyle(.orange)
+            ConfirmationNote(text: "Review expired. Reopen the withdrawal from Orders.", warning: true)
           }
         }
-        if let error { Text(error).foregroundStyle(.orange) }
-        HStack {
-          Spacer()
-          Button(submitted == nil ? "Close" : "Done") { dismiss() }
-            .keyboardShortcut(.cancelAction).disabled(submitting)
-          if submitted == nil {
-            Button(submitting ? "Submitting…" : "Confirm withdrawal") { confirm() }
-              .buttonStyle(.borderedProminent)
-              .disabled(submitting || walletStore.submitting || clock.date >= plan.signingPlan.expiry)
-          }
+        if let error { ConfirmationNote(text: error, warning: true) }
+      } actions: {
+        if submitted == nil {
+          ConfirmationButton(title: submitting ? "Submitting…" : "Confirm withdrawal", action: confirm)
+            .disabled(submitting || walletStore.submitting || clock.date >= plan.signingPlan.expiry)
         }
       }
-      .font(AppTypography.callout)
-      .padding(20).frame(width: 460)
     }
-    .interactiveDismissDisabled(submitting)
   }
 
   private var withdrawalDetails: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      LabeledContent("Return to", value: withdrawal.wallet.label)
-      line("Wallet address", withdrawal.account.address)
-      line("Vault address", plan.signingPlan.vault)
-      line("Token mint", plan.signingPlan.mint)
-      LabeledContent("Amount", value: JupiterTriggerOrder.formattedAmount(
-        plan.signingPlan.amount, mint: plan.signingPlan.mint, decimals: plan.mintDecimals))
-      LabeledContent("Network fee", value: "\(JupiterSwapPlan.units(plan.feeLamports, decimals: 9)) SOL")
-      if plan.rentLamports != "0" {
-        LabeledContent("Token account rent", value: "\(JupiterSwapPlan.units(plan.rentLamports, decimals: 9)) SOL")
+    Group {
+      ConfirmationDetails {
+        ConfirmationMetric("Amount to withdraw", JupiterTriggerOrder.formattedAmount(
+          plan.signingPlan.amount, mint: plan.signingPlan.mint, decimals: plan.mintDecimals))
       }
-    }
-  }
-
-  private func line(_ title: String, _ value: String) -> some View {
-    LabeledContent(title) {
-      Text(verbatim: value).monospaced().font(AppTypography.caption).textSelection(.enabled)
+      ConfirmationDetails {
+        ConfirmationRow("Return to", withdrawal.wallet.label)
+        ConfirmationRow("Network fee", "\(JupiterSwapPlan.units(plan.feeLamports, decimals: 9)) SOL")
+        if plan.rentLamports != "0" {
+          ConfirmationRow("Token account rent", "\(JupiterSwapPlan.units(plan.rentLamports, decimals: 9)) SOL")
+        }
+        Divider()
+        ConfirmationAddress("Wallet address", withdrawal.account.address)
+        ConfirmationAddress("Vault address", plan.signingPlan.vault)
+        ConfirmationAddress("Token mint", plan.signingPlan.mint)
+      }
     }
   }
 

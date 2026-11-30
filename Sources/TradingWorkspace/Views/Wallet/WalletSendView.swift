@@ -63,31 +63,27 @@ struct WalletSendView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Button {
-          if transactionID != nil || plan == nil { onBack() } else { plan = nil; error = nil }
-        } label: { Image(systemName: "chevron.left").frame(width: 20, height: 22) }
-          .buttonStyle(.borderless).accessibilityLabel("Back").disabled(store.submitting || store.authorizing)
-        Text(transactionID == nil ? plan == nil ? "Send" : "Review send" :
-          acknowledged ? "Transfer submitted" : "Check transfer status")
-          .font(AppTypography.headline)
-      }
       if let transactionID {
-        VStack(alignment: .leading, spacing: 10) {
-          Text(acknowledged ? "Track confirmation in Wallet Activity." :
-            "The network didn’t confirm submission. Check this transfer in Activity before sending again.")
-            .font(AppTypography.callout).foregroundStyle(.secondary)
-          Text("Transaction ID").font(AppTypography.caption).foregroundStyle(.secondary)
-          Text(verbatim: transactionID).font(.system(size: 10, design: .monospaced))
-            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }.walletCard()
-        primaryAction("Done", action: onBack)
+        ConfirmationHeading(title: acknowledged ? "Transfer submitted" : "Check transfer status",
+          subtitle: network?.name ?? "", icon: "paperplane.circle")
+        ConfirmationDetails { ConfirmationAddress("Transaction ID", transactionID) }
+        ConfirmationNote(text: acknowledged ? "Track confirmation in Wallet Activity."
+          : "The network didn’t confirm submission. Check Wallet Activity before trying again.",
+          warning: !acknowledged)
+        ConfirmationActions(dismissTitle: "Done", dismiss: onBack) {}
       } else if let plan, let network {
         review(plan, network: network)
       } else {
+        HStack {
+          Button(action: onBack) {
+            Image(systemName: "chevron.left").frame(width: 20, height: 22)
+          }.buttonStyle(.borderless).accessibilityLabel("Back")
+            .disabled(store.submitting || store.authorizing)
+          Text("Send").font(AppTypography.headline)
+        }
         input
+        if let error { ConfirmationNote(text: error, warning: true) }
       }
-      if let error { Text(error).font(AppTypography.caption).foregroundStyle(.orange) }
     }
     .onDisappear { reviewTask?.cancel() }
     .onChange(of: sourceKey) {
@@ -212,45 +208,50 @@ struct WalletSendView: View {
   }
 
   private func review(_ plan: WalletTransferPlan, network: WalletNetwork) -> some View {
-    VStack(alignment: .leading, spacing: 9) {
-      VStack(alignment: .leading, spacing: 9) {
-        LabeledContent("Network", value: network.name)
-        LabeledContent("From", value: account.shortAddress)
-        Divider()
-        Text("Recipient").foregroundStyle(.secondary)
-        Text(verbatim: plan.intent.to).font(.system(size: 10, design: .monospaced))
-          .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        Divider()
-        LabeledContent("Send", value: "\(plan.intent.amount) \(assetSymbol(network))")
-        if let token = plan.intent.tokenAddress {
-          Text(plan.parameters.spl?.program == .token2022 ? "Token-2022 mint"
-            : network.family == .solana ? "Token mint" : "Token contract")
-            .foregroundStyle(.secondary)
-          Text(verbatim: token).font(.system(size: 10, design: .monospaced))
-            .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-        }
-        LabeledContent("Network fee (est.)", value: "\(plan.fee) \(network.symbol)")
+    VStack(alignment: .leading, spacing: 12) {
+      ConfirmationHeading(title: "Review send", subtitle: network.name, icon: "paperplane")
+      ConfirmationDetails {
+        ConfirmationMetric("You send", "\(plan.intent.amount) \(assetSymbol(network))")
+        ConfirmationAddress("Recipient", plan.intent.to)
+      }
+      ConfirmationDetails {
+        ConfirmationRow("From", "\(wallet.label) · \(account.shortAddress)")
+        ConfirmationRow("Estimated network fee", "\(plan.fee) \(network.symbol)")
         if let accountFee = plan.accountCreationFee {
-          LabeledContent("Recipient account deposit", value: "\(accountFee) \(network.symbol)")
+          ConfirmationRow("Recipient account deposit", "\(accountFee) \(network.symbol)")
         }
-      }.font(AppTypography.caption).walletCard()
-      if store.isUnlocked {
-        primaryAction(store.submitting ? "Submitting…" : "Confirm send") { submit(plan, network: network) }
-          .disabled(store.submitting)
-      } else {
-        primaryAction(store.authorizing ? "Authenticating…" : "Unlock to send") {
-          reviewTask = Task {
-            do {
-              try await store.unlock()
-              // Authentication can outlast the original wallet network estimate.
-              if plan.expired { prepare(network) }
-            } catch is CancellationError { }
-            catch { if !Task.isCancelled { self.error = error.localizedDescription } }
-          }
+        if let token = plan.intent.tokenAddress {
+          Divider()
+          ConfirmationAddress(plan.parameters.spl?.program == .token2022 ? "Token-2022 mint"
+            : network.family == .solana ? "Token mint" : "Token contract", token)
         }
-        .disabled(store.authorizing)
+      }
+      if let error { ConfirmationNote(text: error, warning: true) }
+      ConfirmationActions(dismissTitle: "Back", busy: store.submitting || store.authorizing,
+        dismiss: {
+          self.plan = nil
+          error = nil
+        }
+      ) {
+        if store.isUnlocked {
+          ConfirmationButton(title: store.submitting ? "Submitting…" : "Confirm send") {
+            submit(plan, network: network)
+          }.disabled(store.submitting)
+        } else {
+          ConfirmationButton(title: store.authorizing ? "Authenticating…" : "Unlock to send") {
+            reviewTask = Task {
+              do {
+                try await store.unlock()
+                // Authentication can outlast the original wallet network estimate.
+                if plan.expired { prepare(network) }
+              } catch is CancellationError { }
+              catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            }
+          }.disabled(store.authorizing)
+        }
       }
     }
+    .font(AppTypography.callout)
   }
 
   private func primaryAction(_ title: String, action: @escaping () -> Void) -> some View {

@@ -53,6 +53,16 @@ struct WalletTradeDetails: Codable, Sendable {
   var destinationChain: String? = nil
 }
 
+struct WalletBridgeProgress: Codable, Equatable, Sendable {
+  enum Stage: String, Codable, Sendable {
+    case originConfirmed, bridging, destinationSubmitted, fillDelayed, received, refunded, needsAttention
+  }
+
+  let stage: Stage
+  let originURL: URL?
+  let outgoingURL: URL?
+}
+
 struct WalletTradeActivity: Codable, Identifiable, Sendable {
   let details: WalletTradeDetails
   let walletID: UUID
@@ -60,8 +70,14 @@ struct WalletTradeActivity: Codable, Identifiable, Sendable {
   let transactionID: String
   let createdAt: Date
   var status: WalletTradeStatus
+  var progress: WalletBridgeProgress? = nil
 
   var id: String { "\(details.chain):\(transactionID)" }
+  var isBridge: Bool {
+    guard details.provider == .relay || details.provider == .lifi,
+      let destination = details.destinationChain else { return false }
+    return details.chain != destination
+  }
 }
 
 struct WalletActivityItem: Identifiable {
@@ -72,6 +88,7 @@ struct WalletActivityItem: Identifiable {
   let date: Date
   let status: WalletTradeStatus
   let transactionID: String
+  let trade: WalletTradeActivity?
 
   init(transfer: WalletTransferActivity) {
     id = "\(transfer.intent.chain):\(transfer.id)"
@@ -81,6 +98,7 @@ struct WalletActivityItem: Identifiable {
     date = transfer.createdAt
     status = WalletTradeStatus(rawValue: transfer.status.rawValue) ?? .pending
     transactionID = transfer.id
+    trade = nil
   }
 
   init(trade: WalletTradeActivity) {
@@ -91,5 +109,6 @@ struct WalletActivityItem: Identifiable {
     date = trade.createdAt
     status = trade.status
     transactionID = trade.transactionID
+    self.trade = trade
   }
 }

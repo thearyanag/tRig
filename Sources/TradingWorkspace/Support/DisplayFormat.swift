@@ -12,6 +12,29 @@ enum DisplayFormat {
     formatter.maximumFractionDigits = decimals
     return formatter.string(from: NSDecimalNumber(decimal: value)) ?? "—"
   }
+  static func compactBalance(_ value: String) -> String {
+    guard let amount = Decimal(string: value, locale: Locale(identifier: "en_US_POSIX")),
+      !amount.isNaN
+    else { return value }
+
+    let magnitude = abs(amount)
+    guard magnitude > 0 && magnitude < 1 else { return number(amount, decimals: 4) }
+
+    let fraction = NSDecimalNumber(decimal: magnitude).stringValue.dropFirst(2)
+    let leadingZeros = fraction.prefix { $0 == "0" }.count
+    let rounded = number(magnitude, decimals: leadingZeros + 3)
+    let sign = amount < 0 ? "-" : ""
+    guard rounded.hasPrefix("0.") else { return sign + rounded }
+
+    let roundedFraction = rounded.dropFirst(2)
+    let zeroCount = roundedFraction.prefix { $0 == "0" }.count
+    guard zeroCount >= 4 else { return sign + rounded }
+
+    let subscriptDigits = Array("₀₁₂₃₄₅₆₇₈₉")
+    let digits = String(zeroCount).compactMap(\.wholeNumberValue)
+    let zeroCountLabel = String(digits.map { subscriptDigits[$0] })
+    return "\(sign)0.0\(zeroCountLabel)\(roundedFraction.dropFirst(zeroCount))"
+  }
   static func currency(_ value: Decimal, decimals: Int = 2) -> String {
     "$" + number(value, decimals: decimals)
   }

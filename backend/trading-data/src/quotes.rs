@@ -146,6 +146,17 @@ pub fn order_url(query: &QuoteQuery, input: &Token, output: &Token, amount: u64)
     url
 }
 
+pub(crate) fn order_slippage_matches(
+    router: Option<&str>,
+    reported: u64,
+    requested: u16,
+    minimum: u64,
+    receive: u64,
+) -> bool {
+    reported == u64::from(requested)
+        || (router == Some("jupiterz") && reported == 0 && minimum == receive)
+}
+
 pub fn normalize_quote(
     value: &Value,
     query: &QuoteQuery,
@@ -159,7 +170,6 @@ pub fn normalize_quote(
         || value["inputMint"] != input.id
         || value["outputMint"] != output.id
         || value["swapMode"] != "ExactIn"
-        || value["slippageBps"].as_u64() != Some(u64::from(query.slippage_bps))
     {
         return Err(invalid_response());
     }
@@ -174,7 +184,18 @@ pub fn normalize_quote(
     }
     let receive = parse("outAmount")?;
     let minimum = parse("otherAmountThreshold")?;
-    if receive == 0 || minimum == 0 || minimum > receive {
+    let slippage = value["slippageBps"].as_u64().ok_or_else(invalid_response)?;
+    if receive == 0
+        || minimum == 0
+        || minimum > receive
+        || !order_slippage_matches(
+            value["router"].as_str(),
+            slippage,
+            query.slippage_bps,
+            minimum,
+            receive,
+        )
+    {
         return Err(invalid_response());
     }
     let fee_bps = value["feeBps"]
@@ -388,6 +409,19 @@ mod tests {
         let result = normalize_quote(&body, &query(), &input, &output, 100000000, 100).unwrap();
         assert_eq!(result.fee_bps, 0);
         assert_eq!(result.fee_symbol, "");
+    }
+    #[test]
+    fn accepts_a_fixed_price_jupiterz_quote_within_the_requested_slippage() {
+        let (input, output) = tokens();
+        let mut body = response();
+        body["router"] = json!("jupiterz");
+        body["slippageBps"] = json!(0);
+        body["otherAmountThreshold"] = body["outAmount"].clone();
+        let result = normalize_quote(&body, &query(), &input, &output, 100000000, 100).unwrap();
+        assert_eq!(result.minimum_receive, result.receive_amount);
+        assert_eq!(result.slippage_bps, 50);
+        body["otherAmountThreshold"] = json!("995000000");
+        assert!(normalize_quote(&body, &query(), &input, &output, 100000000, 100).is_err());
     }
     #[test]
     fn mismatched_or_transaction_bearing_responses_fail_closed() {

@@ -57,6 +57,15 @@ impl Asset {
     pub(crate) fn has_current_market_route(&self) -> bool {
         self.market_route_version == Some(MARKET_ROUTE_VERSION)
     }
+
+    fn refresh_solana_order_support(&mut self, state: &AppState) {
+        if self.chain_id == "solana" {
+            self.conditional_quotes = state
+                .execution
+                .config
+                .ready(crate::execution::types::Provider::Jupiter);
+        }
+    }
 }
 fn solana() -> String {
     "solana".into()
@@ -106,6 +115,9 @@ pub async fn search(
             let refresh =
                 keep_registered_assets(&mut saved.assets) || now().saturating_sub(at) >= 60;
             if !had_assets || !saved.assets.is_empty() {
+                for asset in &mut saved.assets {
+                    asset.refresh_solana_order_support(&state);
+                }
                 if refresh {
                     schedule_search_refresh(&state, scope, term).await;
                 }
@@ -117,6 +129,9 @@ pub async fn search(
         let (mut known, at) = state.market_db.address_matches(scope, term, now());
         keep_registered_assets(&mut known);
         if !known.is_empty() {
+            for asset in &mut known {
+                asset.refresh_solana_order_support(&state);
+            }
             schedule_search_refresh(&state, scope, term).await;
             return Ok(Json(AssetsResponse {
                 assets: known,
@@ -171,11 +186,12 @@ pub async fn resolve(
             "The contract address does not match its network.".into(),
         ));
     }
-    if let Some(saved) = state.market_db.asset(chain, &query.mint, now(), 300) {
+    if let Some(mut saved) = state.market_db.asset(chain, &query.mint, now(), 300) {
         if saved.has_current_market_route()
             && saved.market_resolved
             && (chain == "solana" || saved.quote_token.is_some())
         {
+            saved.refresh_solana_order_support(&state);
             return Ok(Json(saved));
         }
     }
