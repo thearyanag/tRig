@@ -25,7 +25,7 @@ struct ConnectionBrowserView: View {
       }
       .padding(14)
       Divider()
-      ConnectionWebSurface(session: session).frame(maxWidth: .infinity, maxHeight: .infinity)
+      ConnectionWebSurface(webView: session.webView).frame(maxWidth: .infinity, maxHeight: .infinity)
       Divider()
       HStack(spacing: 16) {
         Text(
@@ -56,8 +56,8 @@ struct ConnectionBrowserView: View {
   }
 }
 
-private struct ConnectionWebSurface: NSViewRepresentable {
-  let session: ConnectionBrowserSession
-  func makeNSView(context: Context) -> WKWebView { session.webView }
+struct ConnectionWebSurface: NSViewRepresentable {
+  let webView: WKWebView
+  func makeNSView(context: Context) -> WKWebView { webView }
   func updateNSView(_ view: WKWebView, context: Context) {}
 }

@@ -81,8 +81,7 @@ struct WorkspaceSidebarView: View {
           }
         }
       } else {
-        TelegramDiscussionView(asset: workspace.selectedAsset, session: telegram)
-          .id(workspace.selectedAsset.identity + telegram.epoch.uuidString)
+        assetContext
       }
       Divider().padding(.horizontal, 18)
       VStack(spacing: 8) {
@@ -114,6 +113,26 @@ struct WorkspaceSidebarView: View {
     }
     .frame(maxHeight: .infinity)
     .background { WorkspaceChrome(region: .sidebar) }
+  }
+
+  private var assetContext: some View {
+    let asset = workspace.selectedAsset
+    let showsTraderPosts = asset.isSolana && Asset.validAddress(asset.id, chain: "solana")
+    return ScrollView {
+      VStack(alignment: .leading, spacing: 0) {
+        TelegramDiscussionView(asset: asset, session: telegram, compactPreview: showsTraderPosts)
+          .id(asset.identity + telegram.epoch.uuidString)
+        if showsTraderPosts {
+          Divider().padding(.horizontal, 14)
+          PumpCalloutsSection(asset: asset)
+          Divider().padding(.horizontal, 14)
+          FomoThesesSection(asset: asset)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .scrollBounceBehavior(.basedOnSize)
+    .id(asset.identity)
   }
 
 }

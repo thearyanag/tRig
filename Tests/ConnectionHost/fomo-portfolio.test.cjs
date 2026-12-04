@@ -3,9 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../../Sources/TradingWorkspace/Services/Portfolio/FomoPortfolioBridge.swift'), 'utf8');
-const body = source.match(/static let read = #"""([\s\S]*?)"""#/)[1].replace(/await import\(/g, 'await loadModule(');
+const shared = fs.readFileSync(path.join(__dirname, '../../Sources/TradingWorkspace/Services/Connections/FomoWebReadBridge.swift'), 'utf8');
+const prelude = shared.match(/static let prelude = #"""([\s\S]*?)"""#/)[1];
+const portfolio = source.match(/static let read = FomoWebReadBridge.prelude \+ #"""([\s\S]*?)"""#/)[1];
+const body = (prelude + portfolio).replace(/await import\(/g, 'await loadModule(');
 const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
-const run = new AsyncFunction('location', 'performance', 'loadModule', 'window', 'expectedWallet', 'period', 'readID', body);
+const run = new AsyncFunction('location', 'performance', 'loadModule', 'window', 'expectedWallet', 'period', 'readID', 'readSlot', body);
 const root = 'https://fomo.family', wallet = 'So11111111111111111111111111111111111111112';
 const id = '11111111-1111-4111-8111-111111111111';
 const solanaUSDC = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -47,7 +50,7 @@ function fixture({legacy = false, changedReader = false, changed = false, signed
     return legacy ? envelope : {ok:true,json:async () => envelope};
   }};
   return {requests,window,execute:() => run({origin}, {getEntriesByType:() => Object.keys(modules).map(name => ({name:`${root}/assets/${name}-v2-fixture.js`}))},
-    async url => modules[new URL(url).pathname.split('/').at(-1).split('-v2-')[0]],window,wallet,period,'read-1')};
+    async url => modules[new URL(url).pathname.split('/').at(-1).split('-v2-')[0]],window,wallet,period,'read-1','__trigPortfolioRead')};
 }
 test('portfolio uses the local chain config for both Fomo session formats without a chains module', async () => {
   for (const legacy of [false,true]) {

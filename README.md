@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/thearyanag/tRig/releases/download/v0.1.5/tRig-0.1.5-mac-arm64.dmg"><strong>Download for Mac</strong></a> ·
-  <a href="https://github.com/thearyanag/tRig/releases/tag/v0.1.5">Release notes</a><br>
+  <a href="https://github.com/thearyanag/tRig/releases/download/v0.1.6/tRig-0.1.6-mac-arm64.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/thearyanag/tRig/releases/tag/v0.1.6">Release notes</a><br>
   <sub>Apple silicon · macOS 14 or later</sub>
 </p>
 
@@ -24,7 +24,7 @@
 Open the DMG and drag **tRig** into **Applications**.
 
 1. Press <kbd>⌘</kbd><kbd>K</kbd>, then search by ticker or paste a contract address.
-2. Connect Telegram in **Settings** to see discussions about the token under **Context**. Browse replies by chat and topic, or open the original conversation.
+2. Connect Telegram in **Settings** to see discussions about the token under **Context**. For Solana tokens, connect Pumpfun and Fomo to also see holder callouts and theses beside the chart.
 3. Check the chart and recent trades, add the token to your watchlist, or get a quote from the trade ticket.
 
 ## Portfolio, wallet, and research

@@ -19,18 +19,18 @@ struct PortfolioReadClient {
         message: "Fomo is still restoring its session. Try refreshing shortly.")
     }
     do {
-      let readID = UUID().uuidString
+      let readID = UUID()
+      let slot = FomoWebReadBridge.Slot.portfolio
       let webView = session.webView
       let result = try await withTaskCancellationHandler {
         try await webView.callAsyncJavaScript(
           FomoPortfolioBridge.read,
-          arguments: ["expectedWallet": wallet, "period": period.rawValue, "readID": readID],
+          arguments: ["expectedWallet": wallet, "period": period.rawValue, "readID": readID.uuidString,
+                      "readSlot": slot.rawValue],
           in: nil, contentWorld: .page)
       } onCancel: {
         Task { @MainActor in
-          _ = try? await webView.evaluateJavaScript(
-            "if (window.__trigPortfolioRead?.id === '\(readID)') window.__trigPortfolioRead.controller.abort();"
-          )
+          _ = try? await webView.evaluateJavaScript(slot.cancelSource(readID))
         }
       }
       try Task.checkCancellation()
