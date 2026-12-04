@@ -1,113 +1,37 @@
 # tRig
 
-**From discovery to an informed thesis.**
+**You already have the alpha. tRig makes you fast enough to use it.**
 
-*tRig = trading rig.*
+tRig is a native macOS trading workspace for active crypto traders. Press **⌘K**, paste a contract address, and see the chart, recent trades, and what your Telegram chats are saying about that token. Check your holdings and trade from the same window.
 
-An open-source crypto workbench for pro traders. Connect your conversations, social trading accounts, market data, and supported AI subscriptions in one workspace.
+[Download tRig for Apple silicon](https://github.com/thearyanag/tRig/releases/latest)
 
-## Why tRig
+Open the DMG and drag **tRig** into **Applications**. Requires macOS 14 or later.
 
-Discovering an asset takes seconds. Understanding whether it deserves your attention takes much longer.
+## Features
 
-Relevant information is scattered across conversations, social posts, market data, and wallet activity. Traders spend time finding sources, reconstructing context, and checking claims before they can form a view.
+- **Markets.** Search by ticker or contract address on Solana and supported EVM networks. Open an interactive chart, see recent trades, and save assets to your watchlist.
+- **Telegram context.** Read discussions about the open token beside its chart. Messages are grouped by chat and topic, with replies and links back to Telegram.
+- **Portfolio.** View holdings across your tRig wallet, Pumpfun, and Fomo together or by account. Connect Pumpfun and Fomo in Settings for read-only portfolio access.
+- **Wallet and trading.** Create or import Solana and EVM wallets protected by macOS Keychain. Send, receive, swap, and bridge on supported networks. On Solana, Jupiter handles market swaps, limit orders, take-profit, and stop-loss.
+- **AI research.** Use a supported AI CLI you’re already signed in to. Ask about the open market from the Research bar, which gives the model read-only tools for market data, holdings, and relevant Telegram discussions.
 
-**tRig shortens that path.** It brings those sources into a shared workspace, with an assistant that helps connect evidence, surface disagreements, and identify what’s still unknown.
+## Local storage and connected services
 
-The goal is to help traders reach a thesis they can explain, challenge, and revisit as new information arrives.
+tRig keeps account sessions and an encrypted wallet vault on your Mac. macOS Keychain and the Secure Enclave protect access to the vault. Connected services receive the requests needed for market data, account access, and trading. If you use a cloud AI provider, it receives your prompts and the context retrieved by its research tool calls.
 
-## What we’re building
+## Develop locally
 
-### Connect the platforms you already use
+The source build requires macOS 14 or later, Xcode with Swift 6.2, Rust/Cargo, and Node.js 22.12+ with npm.
 
-Keep your existing accounts, communities, and audiences. Bring them into tRig, starting with:
+```sh
+./script/build_and_run.sh
+```
 
-- **Telegram** — conversations and communities.
-- **Pump** — profiles, callouts, and social trading activity.
-- **Fomo** — profiles, theses, and trading context.
-
-Additional market-data sources, wallets, and exchanges will expand the workbench.
-
-### Bring your AI
-
-Connect supported AI subscriptions and choose the model you want to work with.
-
-The first integration uses **Sign in with ChatGPT** and eligible ChatGPT plan usage. Additional providers will be added through their supported integration paths.
-
-The assistant will work across connected platforms, carrying the context of your research with it. You control what information it receives and which actions it can take.
-
-### Build a view from evidence
-
-Organize research around an asset, wallet, trader, or thesis.
-
-- Gather relevant discussions and supporting data.
-- Compare competing arguments.
-- Trace claims back to their sources.
-- Identify missing evidence and unanswered questions.
-- Save your conclusions and revisit them as conditions change.
-
-### Move from research to action
-
-Draft a callout, publish a thesis, or share a finding from the same workspace.
-
-Actions should make the account, destination, and outcome clear. Trading and wallet execution are future integration areas.
-
-## A workflow
-
-1. Open an asset mentioned in a conversation.
-2. Gather relevant callouts, theses, market data, and wallet activity.
-3. Ask the assistant to compare the arguments and identify gaps in the evidence.
-4. Form and save your own thesis.
-5. Review and publish it to a connected platform.
-6. Revisit it as new information arrives.
-
-## Principles
-
-- **Use existing networks.** Connect the platforms where traders already participate.
-- **Keep context connected.** Research should remain useful across sources, platforms, and models.
-- **Show the evidence.** Preserve source links and timestamps. Distinguish facts, opinions, and inference.
-- **Keep the trader in control.** Make context sharing and consequential actions explicit.
-- **Build in the open.** Keep the application and integration code inspectable and extensible.
-
-## Development status
-
-The macOS prototype includes:
-
-- A native workbench with asset search, a persistent watchlist, and a shared asset selection.
-- Bundled Vela charts backed by a local Rust market-data service.
-- Read-only Pump and Fomo portfolios backed by separate local website sessions.
-- Read-only Telegram discussion tied to the contract currently open in Markets.
-- Market, limit, and TP/SL quote previews.
-
-Pump and Fomo integrations use website endpoints, which can change. The research assistant and order execution are planned.
-
-## Run the macOS prototype
-
-Requires macOS 14 or later, Xcode 26 / Swift 6.2, Rust/Cargo, and Node.js 22.12+ with npm. Vela is bundled during the build. No third-party Swift packages, proprietary chart library or API key are needed.
+The script builds and launches `dist/TradingWorkspace.app`. See the [development guide](docs/trading-workspace.md), [Telegram setup](docs/telegram-discussion.md), and [DMG packaging guide](docs/macos-dmg.md).
 
 ```sh
 swift test
 cargo test --manifest-path backend/trading-data/Cargo.toml --locked
 node --test Tests/ChartHost/*.test.cjs Tests/ConnectionHost/*.test.cjs
-./script/build_and_run.sh
 ```
-
-The script assembles and launches `dist/TradingWorkspace.app`. Use **Settings** to connect accounts. See the [macOS development guide](docs/trading-workspace.md) and [Telegram setup](docs/telegram-discussion.md) for configuration.
-
-## Local app, explicit connections
-
-Account sessions and credentials are managed locally. Connected services receive the requests needed to operate their integrations.
-
-Using a cloud model sends your prompts and explicitly attached context to that provider. Running tRig locally does not mean model inference runs locally.
-
-## Contributing
-
-Early contributions are welcome around:
-
-- Pro-trader workflows and product feedback.
-- Platform and market-data connectors.
-- Model-provider integrations.
-- The native macOS experience.
-- Reliability, testing, and security review.
-
-Start with the macOS development guide. More detailed contribution guidelines will follow as the shared architecture takes shape.

@@ -5,8 +5,8 @@ MODE="${1:-run}"
 APP_NAME="TradingWorkspace"
 BUNDLE_ID="com.aryan.TradingWorkspace"
 MIN_SYSTEM_VERSION="14.0"
-APP_VERSION="0.1.3"
-BUILD_NUMBER="4"
+APP_VERSION="0.1.4"
+BUILD_NUMBER="5"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
 BUILD_CONFIGURATION=debug
@@ -100,6 +100,8 @@ cp "$BUILD_BINARY" "$APP_BINARY.new"
 mv -f "$APP_BINARY.new" "$APP_BINARY"
 chmod +x "$APP_BINARY"
 mkdir -p "$APP_BUNDLE/Contents/Resources/Icons"
+install -m 644 "$ROOT_DIR/Sources/TradingWorkspace/Resources/AppIcon.icns" \
+  "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 rsync -a --delete "$ROOT_DIR/Sources/TradingWorkspace/Resources/Icons/" "$APP_BUNDLE/Contents/Resources/Icons/"
 mkdir -p "$APP_BUNDLE/Contents/Resources/Fonts"
 rsync -a --delete "$ROOT_DIR/Sources/TradingWorkspace/Resources/Fonts/" "$APP_BUNDLE/Contents/Resources/Fonts/"
@@ -164,6 +166,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
   <key>CFBundleName</key><string>Trading Workspace</string>
   <key>CFBundleDisplayName</key><string>Trading Workspace</string>
+  <key>CFBundleIconFile</key><string>AppIcon.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
