@@ -6,11 +6,27 @@ struct FomoThesis: Decodable, Identifiable, Sendable {
   let author: String
   let text: String
   let timestamp: String?
+  let position: FomoThesisPosition?
 
   var postedAt: Date? {
     guard let timestamp else { return nil }
     return try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp)
   }
+}
+
+struct FomoThesisPosition: Decodable, Sendable {
+  let closed: Bool
+  let value: Decimal?
+  let holding: Decimal?
+  let unrealized: Decimal?
+  let realized: Decimal?
+  let unrealizedPercent: Decimal?
+  let realizedPercent: Decimal?
+}
+
+struct FomoThesisPage: Decodable, Sendable {
+  let posts: [FomoThesis]
+  let nextID: String?
 }
 
 @MainActor
@@ -21,7 +37,7 @@ struct FomoThesesClient {
     ConnectionService.fomo.homeURL.appendingPathComponent("tokens/solana").appendingPathComponent(mint)
   }
 
-  func read(mint: String, wallet: String) async throws -> [FomoThesis] {
+  func read(mint: String, wallet: String, after lastID: String? = nil) async throws -> FomoThesisPage {
     let webView = session.webView
     guard Asset.validAddress(mint, chain: "solana"),
       session.profile?.wallet == wallet, webView.url?.scheme == "https",
@@ -32,7 +48,8 @@ struct FomoThesesClient {
     let result = try await withTaskCancellationHandler {
       try await webView.callAsyncJavaScript(
         FomoThesisBridge.read, arguments: [
-          "expectedWallet": wallet, "mint": mint, "readID": readID.uuidString, "readSlot": slot.rawValue
+          "expectedWallet": wallet, "mint": mint, "lastID": lastID ?? "",
+          "readID": readID.uuidString, "readSlot": slot.rawValue
         ], in: nil, contentWorld: .page)
     } onCancel: {
       Task { @MainActor in _ = try? await webView.evaluateJavaScript(slot.cancelSource(readID)) }
@@ -56,6 +73,6 @@ struct FomoThesesClient {
     guard let json = result as? String else {
       throw ConnectionFailure(message: "Fomo’s thesis response couldn’t be read.")
     }
-    return try JSONDecoder().decode([FomoThesis].self, from: Data(json.utf8))
+    return try JSONDecoder().decode(FomoThesisPage.self, from: Data(json.utf8))
   }
 }

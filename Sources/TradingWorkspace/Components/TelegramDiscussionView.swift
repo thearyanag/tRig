@@ -16,7 +16,6 @@ struct TelegramDiscussionView: View {
 
   let asset: Asset
   let session: TelegramSession
-  let compactPreview: Bool
   @Environment(\.openWorkspaceSettings) private var openSettings
   @State private var request = Request()
   @State private var loadedScope: Scope?
@@ -24,8 +23,6 @@ struct TelegramDiscussionView: View {
   @State private var busy = false
   @State private var error: String?
   @State private var expanded = true
-  @State private var showAllChats = false
-  @State private var detailedExchanges: Set<TelegramQuote.ID> = []
   @State private var updated: Date?
   @State private var openChats: Set<Int64> = []
   @State private var openTopics: Set<TopicSelection> = []
@@ -37,16 +34,10 @@ struct TelegramDiscussionView: View {
   }
   private var chats: [TelegramDiscussionChat] { visiblePage?.chats ?? [] }
 
-  private var isPreview: Bool { compactPreview && !showAllChats }
-  private var hasMoreDiscussion: Bool {
-    chats.count > 2 || chats.prefix(2).contains { $0.allExchanges.count > 1 }
-      || visiblePage?.nextOffset != nil
-  }
-
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
-        ContextSourceHeader(title: "Telegram discussions", icon: "paperplane.fill", expanded: $expanded)
+        ContextSourceHeader(title: "Telegram discussions", artwork: "telegram", expanded: $expanded)
         if session.isConnected && expanded {
           Button { request = Request() } label: {
             Image(systemName: "arrow.clockwise").frame(width: 24, height: 24)
@@ -58,7 +49,13 @@ struct TelegramDiscussionView: View {
       .padding(.horizontal, 14).padding(.vertical, 5)
       if expanded {
         Divider().padding(.horizontal, 14)
-        discussion
+        if !chats.isEmpty || visiblePage?.nextOffset != nil {
+          ScrollView { discussion }
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityLabel("Telegram discussions list")
+        } else {
+          discussion
+        }
       }
     }
     .task(id: scope.asset + scope.session.uuidString + request.token.uuidString) {
@@ -75,33 +72,21 @@ struct TelegramDiscussionView: View {
   }
 
   private var discussion: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    LazyVStack(alignment: .leading, spacing: 8) {
       if !session.isConnected {
         connectionPrompt
       } else if chats.isEmpty {
         emptyState
       } else {
-        if !isPreview {
-          Text(sourceCount).font(AppTypography.caption).foregroundStyle(.secondary)
-        }
-        let displayedChats = isPreview ? Array(chats.prefix(2)) : chats
-        ForEach(displayedChats) { chat in
-          if chat.id != displayedChats.first?.id { Divider() }
+        Text(sourceCount).font(AppTypography.caption).foregroundStyle(.secondary)
+        ForEach(chats) { chat in
+          if chat.id != chats.first?.id { Divider() }
           chatRow(chat)
         }
       }
-      if isPreview, !chats.isEmpty, hasMoreDiscussion {
-        Button("Show all Telegram discussions") { showAllChats = true }
-          .buttonStyle(.link).font(AppTypography.caption)
-      } else {
-        if session.isConnected, let offset = visiblePage?.nextOffset {
-          Button("Load older results") { request = Request(offset: offset) }
-            .buttonStyle(.link).font(AppTypography.caption).disabled(busy)
-        }
-        if compactPreview && showAllChats {
-          Button("Show fewer Telegram discussions") { showAllChats = false }
-            .buttonStyle(.link).font(AppTypography.caption)
-        }
+      if session.isConnected, let offset = visiblePage?.nextOffset {
+        Button("Load older results") { request = Request(offset: offset) }
+          .buttonStyle(.link).font(AppTypography.caption).disabled(busy)
       }
       if session.isConnected, visiblePage?.incomplete == true {
         Text("Some discussion previews couldn’t be loaded.")
@@ -110,7 +95,7 @@ struct TelegramDiscussionView: View {
       if session.isConnected, let error, !chats.isEmpty {
         Text(error).font(AppTypography.caption).foregroundStyle(.orange)
       }
-      if !isPreview, session.isConnected, let updated, loadedScope == scope {
+      if session.isConnected, let updated, loadedScope == scope {
         Text("Updated " + updated.formatted(date: .omitted, time: .shortened))
           .font(AppTypography.caption).foregroundStyle(.secondary)
       }
@@ -177,7 +162,7 @@ struct TelegramDiscussionView: View {
             Image(systemName: expanded ? "chevron.down" : "chevron.right")
               .font(.system(size: 9)).foregroundStyle(.secondary)
           }
-          if !isPreview && !expanded, let exchange = chat.latest { exchangePreview(exchange, chat: chat) }
+          if !expanded, let exchange = chat.latest { exchangePreview(exchange, chat: chat) }
         }
         .frame(minHeight: 24)
         .contentShape(Rectangle())
@@ -186,48 +171,11 @@ struct TelegramDiscussionView: View {
       .accessibilityHint(expanded ? "Collapse conversation" : "Expand conversation")
 
       if expanded {
-        if isPreview, let latest = chat.latest {
-          compactExchange(latest, chat: chat).padding(.leading, 26)
-        } else {
-          VStack(alignment: .leading, spacing: 9) {
-            if !chat.exchanges.isEmpty { exchangeList(chat.exchanges, chat: chat) }
-            ForEach(chat.topics) { topic in topicRow(topic, chat: chat) }
-          }.padding(.leading, 10)
-        }
+        VStack(alignment: .leading, spacing: 9) {
+          if !chat.exchanges.isEmpty { exchangeList(chat.exchanges, chat: chat) }
+          ForEach(chat.topics) { topic in topicRow(topic, chat: chat) }
+        }.padding(.leading, 10)
       }
-    }
-  }
-
-  private func compactExchange(_ exchange: TelegramExchange, chat: TelegramDiscussionChat) -> some View {
-    let isReading = detailedExchanges.contains(exchange.id)
-    let candidates = [exchange.preview] + exchange.replies.map(Optional.some)
-      + [exchange.nearbyAfter, exchange.nearbyBefore]
-    let quote = candidates.compactMap { $0 }.first(where: { $0.hasPreviewText }) ?? exchange.preview
-    let replies = exchange.replies.count
-    let readTitle = exchange.repliesLoaded && replies > 0
-      ? (replies == 1 ? "1 reply" : "\(replies) replies") : "Read thread"
-    return VStack(alignment: .leading, spacing: 5) {
-      if let topic = chat.topics.first(where: { $0.id == exchange.topic }) {
-        Text(verbatim: topic.title).font(AppTypography.caption).foregroundStyle(.secondary).lineLimit(1)
-      }
-      if isReading {
-        exchangeList([exchange], chat: chat)
-      } else if let quote {
-        HStack(spacing: 6) {
-          Text(verbatim: quote.author).lineLimit(1)
-          Text(quote.date, style: .relative)
-        }
-        .font(AppTypography.caption).foregroundStyle(.secondary)
-        if quote.hasPreviewText {
-          Text(verbatim: quote.prose).font(AppTypography.callout).lineLimit(2)
-        } else {
-          TelegramCashtagView(asset: asset)
-        }
-      }
-      Button(isReading ? "Hide thread" : readTitle) {
-        if isReading { detailedExchanges.remove(exchange.id) } else { detailedExchanges.insert(exchange.id) }
-      }
-      .buttonStyle(.link).font(AppTypography.caption)
     }
   }
 

@@ -6,6 +6,7 @@ struct WorkspaceSidebarView: View {
   @Binding var showContext: Bool
   @Binding var showSupport: Bool
   let telegram: TelegramSession
+  var contextAsset: Asset? = nil
   let openSearch: () -> Void
   @Environment(WalletStore.self) private var wallet
   private var section: String { showContext ? "Context" : "Watchlist" }
@@ -116,22 +117,19 @@ struct WorkspaceSidebarView: View {
   }
 
   private var assetContext: some View {
-    let asset = workspace.selectedAsset
+    let asset = contextAsset ?? workspace.selectedAsset
     let showsTraderPosts = asset.isSolana && Asset.validAddress(asset.id, chain: "solana")
-    return ScrollView {
-      VStack(alignment: .leading, spacing: 0) {
-        TelegramDiscussionView(asset: asset, session: telegram, compactPreview: showsTraderPosts)
-          .id(asset.identity + telegram.epoch.uuidString)
-        if showsTraderPosts {
-          Divider().padding(.horizontal, 14)
-          PumpCalloutsSection(asset: asset)
-          Divider().padding(.horizontal, 14)
-          FomoThesesSection(asset: asset)
-        }
+    return VStack(alignment: .leading, spacing: 0) {
+      TelegramDiscussionView(asset: asset, session: telegram)
+        .id(asset.identity + telegram.epoch.uuidString)
+      if showsTraderPosts {
+        Divider().padding(.horizontal, 14)
+        PumpCalloutsSection(asset: asset)
+        Divider().padding(.horizontal, 14)
+        FomoThesesSection(asset: asset)
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
     }
-    .scrollBounceBehavior(.basedOnSize)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .id(asset.identity)
   }
 

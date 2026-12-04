@@ -59,7 +59,9 @@ struct WorkspaceView: View {
           if showSidebar {
             WorkspaceSidebarView(workspace: workspace, selection: selection, showContext: $showContext,
               showSupport: $showSupport,
-              telegram: telegram) { showSearch = true }
+              telegram: telegram, contextAsset: marketData.snapshot.flatMap {
+                $0.matches(workspace.selectedAsset) ? $0.asset : nil
+              }) { showSearch = true }
               .frame(width: 304)
             Divider()
           }

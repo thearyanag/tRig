@@ -2,13 +2,13 @@ import SwiftUI
 
 struct ContextSourceHeader: View {
   let title: String
-  let icon: String
+  let artwork: String
   @Binding var expanded: Bool
 
   var body: some View {
     Button { expanded.toggle() } label: {
       HStack(spacing: 8) {
-        Image(systemName: icon).frame(width: 17)
+        OnboardingArtwork(name: artwork).frame(width: 20, height: 20)
           .accessibilityHidden(true)
         Text(title).font(AppTypography.headline)
         Spacer(minLength: 5)
@@ -30,9 +30,23 @@ struct ContextPostExcerpt: View {
   let author: String
   let text: String
   let postedAt: Date?
-  var showsLink = false
+  var sourceURL: URL?
+  var sourceHelp = "Open source"
+  var position: ContextPostPosition?
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      if let sourceURL {
+        Link(destination: sourceURL) { excerpt }.buttonStyle(.plain).help(sourceHelp)
+      } else {
+        excerpt
+      }
+      if let position { ContextPositionDisclosure(position: position) }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var excerpt: some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 6) {
         Text(verbatim: author).font(AppTypography.calloutMedium).lineLimit(1)
@@ -40,7 +54,7 @@ struct ContextPostExcerpt: View {
           Text(postedAt, style: .relative).font(AppTypography.caption).foregroundStyle(.secondary)
         }
         Spacer(minLength: 0)
-        if showsLink {
+        if sourceURL != nil {
           Image(systemName: "arrow.up.right").font(AppTypography.caption)
             .foregroundStyle(.blue).accessibilityHidden(true)
         }

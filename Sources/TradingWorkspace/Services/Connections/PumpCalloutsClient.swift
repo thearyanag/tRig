@@ -1,5 +1,4 @@
 import Foundation
-import WebKit
 
 struct PumpCallout: Identifiable, Sendable {
   let id: UUID
@@ -7,178 +6,195 @@ struct PumpCallout: Identifiable, Sendable {
   let text: String
   let postedAt: Date?
   let url: URL
+  let position: PumpCalloutPosition?
+}
+
+struct PumpCalloutPosition: Decodable, Sendable {
+  let amountHeld: Double?
+  let amountBought: Double?
+  let amountBoughtUsd: Double?
+  let costBasisAmount: Double?
+  let costBasisUsd: Double?
+  let pnlUsd: Double?
+  let pnlPercentage: Double?
+  let realizedPnlUsd: Double?
+  let valueUsd: Double?
+  let hasTransfers: Bool?
+  let valueHidden: Bool?
+}
+
+struct PumpCalloutPage {
+  let posts: [PumpCallout]
+  let nextPage: Int?
 }
 
 struct PumpCalloutsClient {
   enum Failure: LocalizedError {
-    case invalidAsset, setupRequired, sessionChanged, unreadablePage
+    case invalidAsset, setupRequired, sessionChanged, unreadableResponse, http(Int)
 
     var errorDescription: String? {
       switch self {
       case .invalidAsset: "Choose a Solana token to read Pumpfun callouts."
-      case .setupRequired: "Finish connecting Pumpfun in Settings to read callouts."
+      case .setupRequired: "Reconnect Pumpfun in Settings to read callouts."
       case .sessionChanged: "The Pumpfun session changed. Try again."
-      case .unreadablePage: "Pumpfun couldn’t load the callouts for this market."
+      case .unreadableResponse: "Pumpfun’s callout response couldn’t be read. Try again."
+      case .http(429): "Pumpfun requested a cooldown. Try again shortly."
+      case .http(let status): "Pumpfun couldn’t load callouts (HTTP \(status)). Try again."
       }
     }
   }
 
   private struct Page: Decodable {
-    struct Post: Decodable {
-      let id: UUID
-      let author: String
-      let text: String
-      let timestamp: String?
+    struct Callout: Decodable {
+      let calloutId: String
+      let thesis: String?
+      let calloutTimestamp: String?
     }
 
-    let posts: [Post]
+    struct Row: Decodable {
+      let coinMint: String
+      let userName: String?
+      let callout: Callout?
+      let position: PumpCalloutPosition
+
+      private enum CodingKeys: CodingKey { case coinMint, userName, callout }
+      init(from decoder: any Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        coinMint = try fields.decode(String.self, forKey: .coinMint)
+        userName = try fields.decodeIfPresent(String.self, forKey: .userName)
+        callout = try fields.decodeIfPresent(Callout.self, forKey: .callout)
+        position = try PumpCalloutPosition(from: decoder)
+      }
+    }
+
+    let positions: [Row]
+    let hasMore: Bool?
   }
 
   static func coinURL(mint: String) -> URL {
     ConnectionService.pump.homeURL.appendingPathComponent("coin").appendingPathComponent(mint)
   }
 
-  @MainActor
-  static func browser(in session: ConnectionBrowserSession) -> WKWebView {
-    // Keep the coin page separate from the WebView used by the connection.
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = session.webView.configuration.websiteDataStore
-    config.preferences.javaScriptCanOpenWindowsAutomatically = false
-    return WKWebView(frame: .zero, configuration: config)
+  static func request(mint: String, page: Int, cookie: HTTPCookie) throws -> URLRequest {
+    guard Asset.validAddress(mint, chain: "solana"), page >= 0 else { throw Failure.invalidAsset }
+    guard cookie.path == "/" else { throw Failure.setupRequired }
+    var url = URLComponents(url: ConnectionProfileRules.pumpAPI.appendingPathComponent("mint-positions")
+      .appendingPathComponent(mint), resolvingAgainstBaseURL: false)!
+    url.queryItems = [
+      URLQueryItem(name: "sortBy", value: "TOP"),
+      URLQueryItem(name: "withThesis", value: "true"),
+      URLQueryItem(name: "pageSize", value: "50"),
+      URLQueryItem(name: "page", value: String(page))
+    ]
+    var request = URLRequest(url: url.url!, cachePolicy: .reloadIgnoringLocalCacheData)
+    // Pumpfun's public web client includes these media parameters in every API request.
+    // Plain application/json is rejected by the callout endpoint, even with a valid session.
+    request.setValue("application/json;pump-source=WEB;pump-platform=web", forHTTPHeaderField: "Accept")
+    request.setValue(HTTPCookie.requestHeaderFields(with: [cookie])["Cookie"], forHTTPHeaderField: "Cookie")
+    return request
   }
 
   @MainActor
-  func read(mint: String, in session: ConnectionBrowserSession, wallet: String, view: WKWebView) async throws -> [PumpCallout] {
-    guard Asset.validAddress(mint, chain: "solana") else { throw Failure.invalidAsset }
+  func read(mint: String, in session: ConnectionBrowserSession, wallet: String, page: Int = 0, excluding: Set<UUID> = []) async throws
+    -> PumpCalloutPage
+  {
     guard session.service == .pump, session.profile?.wallet == wallet else { throw Failure.sessionChanged }
-    let url = Self.coinURL(mint: mint)
-    let navigation = CoinNavigation(url: url)
-    let controller = view.configuration.userContentController
-    controller.add(navigation, contentWorld: .defaultClient, name: "trigCallouts")
-    let script = "const mint = '\(mint)';\n" + Self.readPage
-    controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd,
-      forMainFrameOnly: true, in: .defaultClient))
-    view.navigationDelegate = navigation
-    defer {
-      controller.removeScriptMessageHandler(forName: "trigCallouts", contentWorld: .defaultClient)
-      controller.removeAllUserScripts()
-      view.stopLoading()
-    }
-    view.load(URLRequest(url: url, timeoutInterval: 12))
-
-    let deadline = ContinuousClock.now + .seconds(28)
-    while ContinuousClock.now < deadline {
+    let store = session.webView.configuration.websiteDataStore.httpCookieStore
+    let cookie = try ConnectionProfileRules.pumpCookie(in: await store.allCookies())
+    let request = try Self.request(mint: mint, page: page, cookie: cookie)
+    let config = URLSessionConfiguration.ephemeral
+    config.httpCookieStorage = nil
+    config.httpShouldSetCookies = false
+    config.urlCache = nil
+    config.timeoutIntervalForRequest = 12
+    config.timeoutIntervalForResource = 15
+    let http = URLSession(configuration: config, delegate: ConnectionRedirectGuard(), delegateQueue: nil)
+    defer { http.invalidateAndCancel() }
+    let bytes = try await Self.load(request) { request in
       try Task.checkCancellation()
-      guard session.profile?.wallet == wallet else { throw Failure.sessionChanged }
-      if navigation.failed { throw Failure.unreadablePage }
-      if let result = navigation.result { return try Self.decodePage(result.get(), mint: mint) }
-      try await Task.sleep(for: .milliseconds(350))
+      let current = try ConnectionProfileRules.pumpCookie(in: await store.allCookies())
+      guard current.value == cookie.value, current.domain == cookie.domain, current.path == cookie.path,
+        session.profile?.wallet == wallet else { throw Failure.sessionChanged }
+      let (bytes, response) = try await http.data(for: request)
+      try Task.checkCancellation()
+      let after = try ConnectionProfileRules.pumpCookie(in: await store.allCookies())
+      guard after.value == cookie.value, after.domain == cookie.domain, after.path == cookie.path,
+        session.profile?.wallet == wallet else { throw Failure.sessionChanged }
+      guard let response = response as? HTTPURLResponse else { throw Failure.unreadableResponse }
+      return (bytes, response)
     }
-    throw Failure.unreadablePage
+    do { return try Self.decodePage(bytes, mint: mint, page: page, excluding: excluding) }
+    catch is DecodingError { throw Failure.unreadableResponse }
   }
 
-  static func decodePage(_ payload: Data, mint: String) throws -> [PumpCallout] {
-    guard Asset.validAddress(mint, chain: "solana"), payload.count <= 100_000 else {
-      throw Failure.unreadablePage
+  @MainActor
+  static func load(_ request: URLRequest,
+    wait: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    fetch: (URLRequest) async throws -> (Data, HTTPURLResponse)
+  ) async throws -> Data {
+    for attempt in 0..<3 {
+      try Task.checkCancellation()
+      let bytes: Data
+      let response: HTTPURLResponse
+      do {
+        (bytes, response) = try await fetch(request)
+      } catch let failure as URLError {
+        try Task.checkCancellation()
+        guard attempt < 2, [.timedOut, .networkConnectionLost, .notConnectedToInternet,
+          .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed].contains(failure.code)
+        else { throw failure }
+        try await wait(.seconds(attempt + 1))
+        continue
+      }
+      try Task.checkCancellation()
+      let status = response.statusCode
+      if status == 200 {
+        guard bytes.count <= 4_000_000 else { throw Failure.unreadableResponse }
+        return bytes
+      }
+      if status == 401 { throw Failure.setupRequired }
+      guard attempt < 2, status == 408 || status == 429 || (500...599).contains(status)
+      else { throw Failure.http(status) }
+      var seconds = Double(attempt + 1)
+      if let header = response.value(forHTTPHeaderField: "Retry-After") {
+        let dateFormat = DateFormatter()
+        dateFormat.locale = Locale(identifier: "en_US_POSIX")
+        dateFormat.timeZone = TimeZone(secondsFromGMT: 0)
+        dateFormat.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        let delay = Double(header) ?? dateFormat.date(from: header)?.timeIntervalSinceNow
+        if let delay {
+          guard delay.isFinite, delay <= 10 else { throw Failure.http(status) }
+          seconds = max(seconds, delay)
+        }
+      }
+      try await wait(.seconds(seconds))
     }
-    let page = try JSONDecoder().decode(Page.self, from: payload)
-    var seen: Set<UUID> = []
-    return page.posts.compactMap { post in
-      let text = post.text.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !text.isEmpty, seen.insert(post.id).inserted else { return nil }
+    throw Failure.unreadableResponse
+  }
+
+  static func decodePage(_ payload: Data, mint: String, page: Int = 0, excluding: Set<UUID> = []) throws -> PumpCalloutPage {
+    guard Asset.validAddress(mint, chain: "solana"), page >= 0, page < Int.max,
+      payload.count <= 4_000_000 else { throw Failure.unreadableResponse }
+    let result = try JSONDecoder().decode(Page.self, from: payload)
+    var seen = excluding
+    let posts: [PumpCallout] = result.positions.compactMap { row in
+      guard row.coinMint == mint, let callout = row.callout,
+        let id = UUID(uuidString: callout.calloutId),
+        let text = callout.thesis?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+        seen.insert(id).inserted
+      else { return nil }
       var link = URLComponents(url: coinURL(mint: mint), resolvingAgainstBaseURL: false)
-      link?.queryItems = [URLQueryItem(name: "highlight_callout", value: post.id.uuidString.lowercased())]
-      let postedAt = post.timestamp.flatMap { value in
+      link?.queryItems = [URLQueryItem(name: "highlight_callout", value: id.uuidString.lowercased())]
+      let author = row.userName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      let date = callout.calloutTimestamp.flatMap { value in
         (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(value))
           ?? (try? Date.ISO8601FormatStyle().parse(value))
       }
-      return PumpCallout(id: post.id, author: post.author, text: String(text.prefix(2_500)),
-        postedAt: postedAt, url: link?.url ?? coinURL(mint: mint))
+      return PumpCallout(id: id, author: String((author.isEmpty ? "Pumpfun trader" : author).prefix(80)),
+        text: String(text.prefix(2_500)), postedAt: date, url: link?.url ?? coinURL(mint: mint), position: row.position)
     }
-  }
-
-  private static let readPage = #"""
-    (() => {
-      function read() {
-        if (location.origin !== "https://pump.fun" || location.pathname !== "/coin/" + mint) return "loading";
-        if (document.readyState === "loading") return "loading";
-        const visible = node => node.getClientRects().length > 0;
-        const buttons = [...document.querySelectorAll('button,[role="checkbox"]')];
-        if (buttons.some(node => visible(node) && node.textContent.trim() === "Agree and continue"))
-          return "setupRequired";
-        const tab = buttons.find(node => node.getAttribute("role") === "tab" &&
-          node.textContent.trim() === "Callouts" && visible(node));
-        if (!tab) return "loading";
-        if (tab.getAttribute("aria-selected") !== "true") {
-          tab.click();
-          return "loading";
-        }
-        const panel = document.getElementById(tab.getAttribute("aria-controls"));
-        if (!panel || !visible(panel)) return "loading";
-        const list = panel.querySelector('[aria-label="Callouts for this coin"]');
-        const cards = list ? [...list.querySelectorAll('li[data-callout-id]')].slice(0, 20) : [];
-        if (!cards.length) {
-          return /\b(no callouts|no results|no posts)\b/i.test(panel.innerText)
-            ? JSON.stringify({posts: []}) : "loading";
-        }
-        const posts = cards.flatMap(card => {
-          const article = card.querySelector('article[data-testid="coin-callouts-feed-card"]');
-          const text = article?.querySelector('[data-testid="callout-note"]')?.textContent?.trim();
-          if (!text) return [];
-          const author = [...article.querySelectorAll('a[href^="/profile/"]')]
-            .map(link => link.textContent.trim()).find(Boolean) || "Pumpfun trader";
-          return [{id: card.dataset.calloutId, author: author.slice(0, 80), text: text.slice(0, 2500),
-            timestamp: article.querySelector("time[datetime]")?.getAttribute("datetime") ?? null}];
-        });
-        return JSON.stringify({posts});
-      }
-      let attempts = 0;
-      const timer = setInterval(() => {
-        const value = read();
-        if (value !== "loading") {
-          window.webkit.messageHandlers.trigCallouts.postMessage(value);
-          clearInterval(timer);
-        } else if (++attempts >= 80) clearInterval(timer);
-      }, 350);
-    })();
-    """#
-}
-
-@MainActor
-private final class CoinNavigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-  let url: URL
-  private(set) var failed = false
-  private(set) var result: Result<Data, PumpCalloutsClient.Failure>?
-
-  init(url: URL) {
-    self.url = url
-  }
-
-  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-    guard let frame = action.targetFrame, let target = action.request.url else { return .cancel }
-    if !frame.isMainFrame { return target.scheme == "https" || target.scheme == "about" ? .allow : .cancel }
-    return target.scheme == url.scheme && target.host == url.host && target.path == url.path ? .allow : .cancel
-  }
-
-  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    remember(error)
-  }
-
-  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-    remember(error)
-  }
-
-  private func remember(_ error: Error) {
-    let error = error as NSError
-    if error.domain != NSURLErrorDomain || error.code != NSURLErrorCancelled { failed = true }
-  }
-
-  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard message.frameInfo.isMainFrame, let source = message.frameInfo.request.url,
-      source.scheme == url.scheme, source.host == url.host, source.path == url.path,
-      result == nil, let value = message.body as? String
-    else { return }
-    if value == "setupRequired" { result = .failure(.setupRequired) }
-    else { result = .success(Data(value.utf8)) }
+    // Pumpfun can advertise more holders while the next callout page is empty.
+    let hasMore = !posts.isEmpty && (result.hasMore ?? (result.positions.count >= 50))
+    return PumpCalloutPage(posts: posts, nextPage: hasMore ? page + 1 : nil)
   }
 }
