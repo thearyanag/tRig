@@ -1,37 +1,42 @@
-# tRig
+<p align="center">
+  <img src="docs/images/trig-keycap.png" width="72" height="72" alt="tRig keycap icon">
+</p>
 
-**You already have the alpha. tRig makes you fast enough to use it.**
+<h1 align="center">tRig</h1>
 
-tRig is a native macOS trading workspace for active crypto traders. Press **⌘K**, paste a contract address, and see the chart, recent trades, and what your Telegram chats are saying about that token. Check your holdings and trade from the same window.
+<p align="center">
+  <strong>You already have the alpha. tRig makes you fast enough to use it.</strong><br>
+  A native macOS trading workspace for Solana and supported EVM markets.
+</p>
 
-[Download tRig for Apple silicon](https://github.com/thearyanag/tRig/releases/latest)
+<p align="center">
+  <a href="https://github.com/thearyanag/tRig/releases/download/v0.1.5/tRig-0.1.5-mac-arm64.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/thearyanag/tRig/releases/tag/v0.1.5">Release notes</a><br>
+  <sub>Apple silicon · macOS 14 or later</sub>
+</p>
 
-Open the DMG and drag **tRig** into **Applications**. Requires macOS 14 or later.
+![Backpack in tRig Markets with Telegram discussion, a candlestick chart, recent trades, a trade ticket, and open positions](docs/images/trig-markets.png)
 
-## Features
+<p align="center"><sub>Backpack in Markets with Telegram context and open positions.</sub></p>
 
-- **Markets.** Search by ticker or contract address on Solana and supported EVM networks. Open an interactive chart, see recent trades, and save assets to your watchlist.
-- **Telegram context.** Read discussions about the open token beside its chart. Messages are grouped by chat and topic, with replies and links back to Telegram.
-- **Portfolio.** View holdings across your tRig wallet, Pumpfun, and Fomo together or by account. Connect Pumpfun and Fomo in Settings for read-only portfolio access.
-- **Wallet and trading.** Create or import Solana and EVM wallets protected by macOS Keychain. Send, receive, swap, and bridge on supported networks. On Solana, Jupiter handles market swaps, limit orders, take-profit, and stop-loss.
-- **AI research.** Use a supported AI CLI you’re already signed in to. Ask about the open market from the Research bar, which gives the model read-only tools for market data, holdings, and relevant Telegram discussions.
+## Open your first market
 
-## Local storage and connected services
+Open the DMG and drag **tRig** into **Applications**.
 
-tRig keeps account sessions and an encrypted wallet vault on your Mac. macOS Keychain and the Secure Enclave protect access to the vault. Connected services receive the requests needed for market data, account access, and trading. If you use a cloud AI provider, it receives your prompts and the context retrieved by its research tool calls.
+1. Press <kbd>⌘</kbd><kbd>K</kbd>, then search by ticker or paste a contract address.
+2. Connect Telegram in **Settings** to see discussions about the token under **Context**. Browse replies by chat and topic, or open the original conversation.
+3. Check the chart and recent trades, add the token to your watchlist, or get a quote from the trade ticket.
 
-## Develop locally
+## Portfolio, wallet, and research
 
-The source build requires macOS 14 or later, Xcode with Swift 6.2, Rust/Cargo, and Node.js 22.12+ with npm.
+- **Portfolio.** See holdings from your tRig wallet, Pumpfun, and Fomo together or by account. Connect Pumpfun and Fomo in Settings for read-only portfolio access.
+- **Wallet and trading.** Create or import a Solana or EVM wallet. Send, receive, swap, and bridge on supported networks. On Solana, use Jupiter for market swaps, limit orders, take-profit, and stop-loss.
+- **AI research.** Ask about the open market with a supported AI CLI you already use. The Research bar gives the model read-only tools for market data, holdings, and relevant Telegram discussions.
 
-```sh
-./script/build_and_run.sh
-```
+## Privacy
 
-The script builds and launches `dist/TradingWorkspace.app`. See the [development guide](docs/trading-workspace.md), [Telegram setup](docs/telegram-discussion.md), and [DMG packaging guide](docs/macos-dmg.md).
+Account sessions and the encrypted wallet vault stay on your Mac. macOS Keychain and the Secure Enclave protect the vault. Connected services handle market data, account access, and trading requests. Cloud AI providers receive your prompts and the context retrieved by research tools.
 
-```sh
-swift test
-cargo test --manifest-path backend/trading-data/Cargo.toml --locked
-node --test Tests/ChartHost/*.test.cjs Tests/ConnectionHost/*.test.cjs
-```
+## Build from source
+
+See the [development guide](docs/trading-workspace.md) for build and test commands, [Telegram setup](docs/telegram-discussion.md) for local credentials, and the [DMG guide](docs/macos-dmg.md) for packaging.
