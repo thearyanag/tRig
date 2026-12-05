@@ -1,11 +1,23 @@
 import SwiftUI
 
 enum WorkspaceSettingsSection: String, CaseIterable, Identifiable {
-  case connections, research
+  case connections, research, updates
 
   var id: Self { self }
-  var title: String { self == .connections ? "Connections" : "AI Providers" }
-  var icon: String { self == .connections ? "link" : "sparkles" }
+  var title: String {
+    switch self {
+    case .connections: "Connections"
+    case .research: "AI Providers"
+    case .updates: "Updates"
+    }
+  }
+  var icon: String {
+    switch self {
+    case .connections: "link"
+    case .research: "sparkles"
+    case .updates: "arrow.triangle.2.circlepath"
+    }
+  }
 }
 
 struct SettingsView: View {
@@ -17,7 +29,7 @@ struct SettingsView: View {
   @AppStorage("settings.selectedSection") private var selectedSection = "connections"
 
   private var sections: [WorkspaceSettingsSection] {
-    ResearchProvider.enabledInBuild ? WorkspaceSettingsSection.allCases : [.connections]
+    ResearchProvider.enabledInBuild ? WorkspaceSettingsSection.allCases : [.connections, .updates]
   }
 
   private var section: WorkspaceSettingsSection {
@@ -38,6 +50,7 @@ struct SettingsView: View {
             switch section {
             case .connections: connectionSettings
             case .research: ResearchSettingsView()
+            case .updates: UpdateSettingsView()
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)

@@ -10,13 +10,16 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/gonzalezreal/swift-markdown-ui", exact: "2.4.1"),
+    .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1"),
   ],
   targets: [
     .target(name: "PortfolioPulseSupport"),
     .executableTarget(
       name: "TradingWorkspace",
-      dependencies: ["PortfolioPulseSupport", .product(name: "MarkdownUI", package: "swift-markdown-ui")],
-      exclude: ["Resources"]),
+      dependencies: ["PortfolioPulseSupport", .product(name: "MarkdownUI", package: "swift-markdown-ui"),
+        .product(name: "Sparkle", package: "Sparkle")],
+      exclude: ["Resources"],
+      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
     .executableTarget(
       name: "PortfolioPulseWidget", dependencies: ["PortfolioPulseSupport"],
       swiftSettings: [.unsafeFlags(["-application-extension"])],

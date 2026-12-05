@@ -5,8 +5,8 @@ MODE="${1:-run}"
 APP_NAME="TradingWorkspace"
 BUNDLE_ID="com.aryan.TradingWorkspace"
 MIN_SYSTEM_VERSION="14.0"
-APP_VERSION="0.1.6"
-BUILD_NUMBER="7"
+APP_VERSION="0.1.7"
+BUILD_NUMBER="8"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_BUNDLE="$ROOT_DIR/dist/$APP_NAME.app"
 BUILD_CONFIGURATION=debug
@@ -95,6 +95,17 @@ else
 fi
 cargo build --manifest-path "$ROOT_DIR/backend/wallet-signer/Cargo.toml" --locked --release
 
+SPARKLE_ARTIFACTS="$ROOT_DIR/.build/artifacts/sparkle/Sparkle"
+if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
+  SPARKLE_ARTIFACTS="$RELEASE_WORK/swift-build/artifacts/sparkle/Sparkle"
+fi
+SPARKLE_FRAMEWORK="$SPARKLE_ARTIFACTS/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+[[ -d "$SPARKLE_FRAMEWORK" ]] || { echo 'Sparkle framework is missing from the resolved package.' >&2; exit 1; }
+mkdir -p "$APP_BUNDLE/Contents/Frameworks"
+ditto "$SPARKLE_FRAMEWORK" "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$APP_BUNDLE/Contents/Resources"
+install -m 644 "$SPARKLE_ARTIFACTS/LICENSE" "$APP_BUNDLE/Contents/Resources/Sparkle-LICENSE.txt"
+
 mkdir -p "$APP_MACOS"
 cp "$BUILD_BINARY" "$APP_BINARY.new"
 mv -f "$APP_BINARY.new" "$APP_BINARY"
@@ -182,6 +193,18 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+python3 - "$ROOT_DIR/Sources/TradingWorkspace/Resources/UpdateConfig.plist" "$APP_BUNDLE/Contents/Info.plist" "$BUILD_CONFIGURATION" <<'PYUPDATE'
+import plistlib
+import sys
+from pathlib import Path
+config, destination, mode = sys.argv[1:]
+p = Path(destination)
+info = plistlib.loads(p.read_bytes())
+info.update(plistlib.loads(Path(config).read_bytes()))
+info["TRIGEnableUpdates"] = mode == "release"
+p.write_bytes(plistlib.dumps(info, sort_keys=False))
+PYUPDATE
+
 if [[ "$BUILD_CONFIGURATION" == "release" ]]; then
   plutil -insert TRIGEnableResearch -bool YES "$APP_BUNDLE/Contents/Info.plist"
 else
@@ -190,6 +213,7 @@ else
     "$ROOT_DIR/script/sign_app.sh" "$APP_BUNDLE" "$TRIG_WIDGET_SIGN_IDENTITY" --timestamp=none
   else
     codesign --force --sign - "$APP_BUNDLE/Contents/Helpers/trig-wallet-signer"
+    codesign --force --deep --sign - "$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
     codesign --force --sign - "$WIDGET_BUNDLE"
     codesign --force --sign - "$APP_BUNDLE"
   fi

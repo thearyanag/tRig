@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/thearyanag/tRig/releases/download/v0.1.6/tRig-0.1.6-mac-arm64.dmg"><strong>Download for Mac</strong></a> ·
-  <a href="https://github.com/thearyanag/tRig/releases/tag/v0.1.6">Release notes</a><br>
+  <a href="https://github.com/thearyanag/tRig/releases/download/v0.1.7/tRig-0.1.7-mac-arm64.dmg"><strong>Download for Mac</strong></a> ·
+  <a href="https://github.com/thearyanag/tRig/releases/tag/v0.1.7">Release notes</a><br>
   <sub>Apple silicon · macOS 14 or later</sub>
 </p>
 
@@ -21,7 +21,7 @@
 
 ## Open your first market
 
-Open the DMG and drag **tRig** into **Applications**.
+Open the DMG and drag **tRig** into **Applications**. Once installed, tRig can download updates in the background and install them when you quit. Manage this in **Settings → Updates**.
 
 1. Press <kbd>⌘</kbd><kbd>K</kbd>, then search by ticker or paste a contract address.
 2. Connect Telegram in **Settings** to see discussions about the token under **Context**. For Solana tokens, connect Pumpfun and Fomo to also see holder callouts and theses beside the chart.

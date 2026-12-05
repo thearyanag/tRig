@@ -25,13 +25,20 @@ struct TradingWorkspaceApp: App {
         .environment(telegram)
         .environment(research)
         .environment(wallet)
-        .task { await wallet.observeLocks() }
+        .environment(delegate.updates)
+        .task {
+          delegate.updates.hasActiveWork = { [weak wallet, weak research] in
+            wallet?.authorizing == true || wallet?.submitting == true || wallet?.savingWallet == true
+              || research?.isResponding == true
+          }
+          await wallet.observeLocks()
+        }
         .font(AppTypography.body)
     }
     .windowStyle(.hiddenTitleBar)
     .defaultSize(width: 1400, height: 900)
     .commands {
-      WorkspaceCommands()
+      WorkspaceCommands(updates: delegate.updates)
     }
 
     Window("Component Gallery", id: "components") {
@@ -43,10 +50,13 @@ struct TradingWorkspaceApp: App {
   }
 }
 
+@MainActor
 private final class WorkspaceAppDelegate: NSObject, NSApplicationDelegate {
+  let updates = AppUpdateStore()
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.regular)
     NSApp.activate(ignoringOtherApps: true)
+    updates.start()
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     let telegram = TelegramSession.shared
@@ -63,12 +73,16 @@ private final class WorkspaceAppDelegate: NSObject, NSApplicationDelegate {
 }
 
 private struct WorkspaceCommands: Commands {
+  let updates: AppUpdateStore
   @Environment(\.openWindow) private var openWindow
   @FocusedValue(\.openAssetSearch) private var search
   @FocusedValue(\.openWorkspaceSettings) private var settings
   @FocusedValue(\.workspaceStore) private var workspace
 
   var body: some Commands {
+    CommandGroup(after: .appInfo) {
+      Button("Check for Updates…") { updates.check() }.disabled(!updates.canCheck)
+    }
     CommandGroup(replacing: .appSettings) {
       Button("Settings…") { settings?() }
         .keyboardShortcut(",").disabled(settings == nil)

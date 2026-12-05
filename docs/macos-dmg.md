@@ -37,6 +37,38 @@ The image targets macOS 14 or later. The local arm64 build is for Apple silicon.
 Provider configuration, account sessions, and local databases stay outside the
 bundle in Application Support.
 
+## In-app updates
+
+Release builds include Sparkle 2.10.1. The app menu has **Check for Updates…**,
+and **Settings → Updates** controls automatic checks and background installation.
+Downloaded updates install on quit. An explicit update-and-relaunch waits for
+an active wallet authorization, wallet save or submission, or research reply to
+finish. Development builds show the settings with update checks disabled.
+
+The public configuration is in
+`Sources/TradingWorkspace/Resources/UpdateConfig.plist`. The private Ed25519 key
+stays in the maintainer's login Keychain under the Sparkle account
+`com.aryan.TradingWorkspace.updates`. Keep that key available for future releases.
+The framework and its nested installer helpers are copied into the app and
+signed with the app's Developer ID identity.
+
+After notarizing and stapling a final DMG, publish it with its signed appcast:
+
+```bash
+./script/publish_release.sh /absolute/path/to/tRig-0.1.7-mac-arm64.dmg /absolute/path/to/notes.md
+```
+
+Use `--prepare-only` as the third argument to validate the bundle and generate
+`dist/updates/v<version>/appcast.xml` locally. The publisher signs the final
+archive and feed with Sparkle's tools, embeds the release notes, and uploads the
+DMG and `appcast.xml` together to a draft, then publishes the complete production
+release and marks it Latest.
+The app checks the stable HTTPS feed at
+`https://github.com/thearyanag/tRig/releases/latest/download/appcast.xml`.
+
+Users of v0.1.6 and earlier install the first Sparkle-enabled DMG manually.
+Subsequent updates replace the app bundle, including its embedded helpers.
+
 ## AI Research
 
 The DMG includes a signed Node runtime, the research host, and ACPX. In

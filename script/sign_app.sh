@@ -62,6 +62,19 @@ PLIST
   done < "$WORK/research-file-types"
   codesign "${FLAGS[@]}" --entitlements "$WORK/node.plist" "$NODE"
 fi
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+if [[ -d "$SPARKLE" ]]; then
+  find "$SPARKLE" -type f -exec /usr/bin/file -0 -0 {} + > "$WORK/sparkle-file-types"
+  while IFS= read -r -d '' BINARY && IFS= read -r -d '' DESCRIPTION; do
+    if [[ "$DESCRIPTION" == *Mach-O* ]]; then
+      codesign "${FLAGS[@]}" --preserve-metadata=entitlements "$BINARY"
+    fi
+  done < "$WORK/sparkle-file-types"
+  while IFS= read -r -d '' BUNDLE; do
+    codesign "${FLAGS[@]}" --preserve-metadata=entitlements "$BUNDLE"
+  done < <(find "$SPARKLE" -depth -type d \( -name '*.app' -o -name '*.xpc' \) -print0)
+  codesign "${FLAGS[@]}" "$SPARKLE"
+fi
 codesign "${FLAGS[@]}" --entitlements "$WORK/widget.plist" "$WIDGET"
 codesign "${FLAGS[@]}" --entitlements "$WORK/host.plist" "$APP"
 codesign --verify --deep --strict "$APP"
