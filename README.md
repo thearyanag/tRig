@@ -37,6 +37,14 @@ Open the DMG and drag **tRig** into **Applications**. Once installed, tRig can d
 
 Account sessions and the encrypted wallet vault stay on your Mac. macOS Keychain and the Secure Enclave protect the vault. Connected services handle market data, account access, and trading requests. Cloud AI providers receive your prompts and the context retrieved by research tools.
 
+## Third-party services
+
+tRig is an independent trading and research project. It is not affiliated with, endorsed by, or sponsored by Pump.fun, Fomo, Telegram, or other integrated services. Third-party names, logos, and content belong to their respective owners.
+
+Optional Pump.fun and Fomo integrations operate locally on your Mac, using your signed-in sessions to read portfolio information and token discussions. These integrations are unofficial and may change or become unavailable. Access remains subject to each provider’s terms and applicable law; connecting an account does not grant permission beyond those terms. tRig is not intended to circumvent access restrictions or infringe anyone’s privacy or intellectual-property rights.
+
+Market data, community posts, and AI responses are provided for information and research, not investment advice. tRig supports real transactions involving financial risk.
+
 ## Build from source
 
 See the [development guide](docs/trading-workspace.md) for build and test commands, [Telegram setup](docs/telegram-discussion.md) for local credentials, and the [DMG guide](docs/macos-dmg.md) for packaging.
