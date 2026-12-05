@@ -9,3 +9,15 @@
 /backend/wallet-transfers/target/
 /chart-host/node_modules/
 /research-host/node_modules/
+
+# Local captures, research, and working files
+/artifacts/
+/outputs/
+/research/
+/work/
+/launch-video/
+/website-mockup/
+/chains.json
+/quote.json
+/design-qa.md
+/docs/wallet-qa.md
